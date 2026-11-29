@@ -5,17 +5,23 @@ import { allowCreatedWebContentsDuring } from '../browser-runtime/builtin-browse
 import { getRepoRoot } from '../config/paths'
 import { readUserPrefs, writeUserPrefs } from '../config/user-prefs'
 import { mascotBounds, placeMascot } from './mascot-position'
+import { MascotSuggestionsPanel, type MascotSuggestions } from './mascot-suggestions'
 
 export class MascotWindow {
   private window: BrowserWindow | null = null
+  private suggestions?: MascotSuggestionsPanel
 
-  constructor(private readonly actions: { open(): void; hide(): void; quit(): void }) {}
+  constructor(private readonly actions: { open(): void; hide(): void; quit(): void; suggestions: MascotSuggestions }) {}
 
-  owns(win: BrowserWindow) { return this.window === win }
+  owns(win: BrowserWindow) { return this.window === win || this.suggestions?.owns(win) === true }
+
+  refreshSuggestions() { this.suggestions?.refresh() }
 
   dismiss() {
     const win = this.window
     this.window = null
+    this.suggestions?.destroy()
+    this.suggestions = undefined
     if (win && !win.isDestroyed()) win.destroy()
   }
 
@@ -34,9 +40,12 @@ export class MascotWindow {
       webPreferences: { preload: path.join(dir, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
     }))
     this.window = win
+    const suggestions = new MascotSuggestionsPanel(win, dir, this.actions.suggestions)
+    this.suggestions = suggestions
     let gesture: { cursor: Point; origin: Point; dragged: boolean } | undefined
     const constrain = () => {
       if (!this.owns(win)) return
+      suggestions.hide()
       const p = placeMascot(win.getBounds(), screen.getAllDisplays().map(d => d.workArea), screen.getPrimaryDisplay().workArea)
       win.setBounds(mascotBounds(p))
     }
@@ -45,7 +54,7 @@ export class MascotWindow {
     win.once('closed', () => {
       screen.off('display-removed', constrain)
       screen.off('display-metrics-changed', constrain)
-      if (this.owns(win)) this.window = null
+      if (this.owns(win)) this.dismiss()
     })
     const failed = (reason: unknown) => {
       if (!this.owns(win)) return
@@ -71,9 +80,12 @@ export class MascotWindow {
           return
         case 'failed': failed('无法显示动画素材'); return
         case 'open': this.actions.open(); return
-        case 'menu': gesture = undefined; menu.popup({ window: win }); return
+        case 'hover': if (!gesture) suggestions.enter(); return
+        case 'leave': suggestions.leave(); return
+        case 'menu': suggestions.hide(); gesture = undefined; menu.popup({ window: win }); return
         case 'cancel': gesture = undefined; return
         case 'down':
+          suggestions.hide()
           gesture = { cursor: screen.getCursorScreenPoint(), origin: win.getBounds(), dragged: false }
           return
         case 'up':

@@ -1204,6 +1204,7 @@ declare global {
       retryDailySuggestions: () => Promise<DailyHomeList | null>
       onDailySuggestionsChanged: (handler: () => void) => () => void
       resolveDailySuggestionTarget: (ref: DailyItemRef) => Promise<DailyDestination>
+      onOpenDailySuggestion: (handler: (ref: DailyItemRef) => void) => () => void
       setDailySuggestionFeedback: (ref: DailyItemRef, choice: FeedbackChoice) => Promise<{ list: DailyHomeList; conflict: boolean }>
       getDailySuggestions: () => Promise<DailyHomeList | null>
       generateDailySuggestions: () => Promise<import('../../shared/daily-suggestions').SuggestionResult>

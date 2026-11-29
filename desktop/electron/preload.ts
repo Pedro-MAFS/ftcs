@@ -516,6 +516,16 @@ const api = {
   claimManualWorkflow: (): Promise<string> => ipcRenderer.invoke(IPC.WORKFLOW_CLAIM),
   releaseManualWorkflow: (id: string) => ipcRenderer.invoke(IPC.WORKFLOW_RELEASE, id),
   ensureDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_ENSURE),
+  onOpenDailySuggestion: (handler: (ref: import('../shared/daily-suggestions').DailyItemRef) => void) => {
+    let subscribed = true
+    const take = async () => {
+      const ref = await ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_OPEN)
+      if (subscribed && ref) handler(ref)
+    }
+    ipcRenderer.on(IPC.DAILY_SUGGESTIONS_OPEN, take)
+    void take()
+    return () => { subscribed = false; ipcRenderer.removeListener(IPC.DAILY_SUGGESTIONS_OPEN, take) }
+  },
   retryDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_RETRY),
   onDailySuggestionsChanged: (handler: () => void) => {
     const listener = () => handler()

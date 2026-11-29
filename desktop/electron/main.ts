@@ -25,7 +25,7 @@ import { markExplorationRunFailed } from './exploration/exploration-writer'
 import { TaskJournal } from './tasks/journal'
 import { readList as readDailyList, readDailyItem, saveFeedback } from './suggestions/store'
 import { resolveDestination } from './suggestions/validation'
-import type { DailyItemRef, FeedbackChoice, DailyList } from '../shared/daily-suggestions'
+import { localDay, type DailyItemRef, type FeedbackChoice, type DailyList } from '../shared/daily-suggestions'
 import type { TaskSkill } from './tasks/lifecycle'
 import { recipientKeyFromEmail as slotKeyForEmail } from './emails/emails-reader'
 import {
@@ -354,10 +354,22 @@ let isQuitting = false
 /** 登录自启 / --hidden：创建后不强制 show */
 let startHidden = false
 const windowsBackground = process.platform === 'win32'
+let pendingMascotSuggestion: DailyItemRef | null = null
 const mascot = new MascotWindow({
   open: () => showMainWindow(mainWindow),
   hide: () => background.temporarilyHideMascot(),
   quit: () => app.quit(),
+  suggestions: {
+    read: () => switchingWorkspace || isCleaningUp ? null : homeList(readDailyList(getWorkspaceRoot(), localDay()) ?? null),
+    open: ref => {
+      const win = mainWindow
+      if (!win || win.isDestroyed()) return
+      pendingMascotSuggestion = ref
+      showMainWindow(win)
+      if (win.webContents.isCrashed()) win.webContents.reload()
+      else win.webContents.send(IPC.DAILY_SUGGESTIONS_OPEN)
+    },
+  },
 })
 
 function syncMascot() {
@@ -413,7 +425,12 @@ async function reloadOpenCodeRuntime(): Promise<void> {
 let switchingWorkspace = false
 let workspaceGeneration = 0
 
+function homeList(list: DailyList | null) {
+  return list && { ...list, workspaceContext: { root: getWorkspaceRoot(), generation: workspaceGeneration } }
+}
+
 function notifySuggestionChange() {
+  mascot.refreshSuggestions()
   const win = mainWindow
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isCrashed())
     win.webContents.send(IPC.DAILY_SUGGESTIONS_CHANGED)
@@ -1550,6 +1567,7 @@ function registerIpcHandlers(): void {
     const init = initializeWorkspace(dir, { forceManaged: true })
     switchingWorkspace = true
     workspaceGeneration++
+    pendingMascotSuggestion = null
     notifySuggestionChange()
     try {
       await getAgentRunner().stopDailySuggestions('切换工作区，建议生成已取消')
@@ -2366,8 +2384,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.AGENT_CREATE_SESSION, (event) =>
     getAgentRunner().createChatSession(payload => emitAgentEvent(event.sender, payload)),
   )
-  const homeList = (list: DailyList | null) => list && ({
-    ...list, workspaceContext: { root: getWorkspaceRoot(), generation: workspaceGeneration },
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_OPEN, event => {
+    checkWorkspaceSender(event)
+    const pending = pendingMascotSuggestion
+    pendingMascotSuggestion = null
+    return pending
   })
   function checkDailyContext(ref: DailyItemRef) {
     if (switchingWorkspace || isCleaningUp || ref?.workspaceContext?.root !== getWorkspaceRoot() ||

@@ -51,8 +51,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     button.dataset.side = event.offsetX < button.clientWidth / 2 ? 'left' : 'right'
     hovered = true
     scheduleExpression()
+    if (active === null) send('hover')
   }
-  button.onpointerleave = () => { hovered = false; scheduleExpression() }
+  button.onpointerleave = () => { hovered = false; scheduleExpression(); send('leave') }
   function finish(action) {
     if (active === null) return
     cancelAnimationFrame(moveFrame)

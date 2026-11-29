@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { backgroundPreferences, validBackgroundUpdate } from '../shared/background-preferences.ts'
 import { BackgroundController } from '../electron/tray/background-controller.ts'
 import { ClosePrompt } from '../electron/tray/close-prompt.ts'
-import { mascotBounds, placeMascot } from '../electron/tray/mascot-position.ts'
+import { mascotBounds, placeMascot, suggestionPanelBounds } from '../electron/tray/mascot-position.ts'
 
 test('mascot defaults on independently of legacy and current close actions; an explicit opt-out persists', () => {
   for (const legacy of [undefined, false, true]) {
@@ -193,4 +193,12 @@ test('moving the mascot always supplies its design size, even after reading roun
     const previousBounds = { x, y: 51, width: 73, height: 74 }
     assert.deepEqual(mascotBounds(previousBounds), { x, y: 51, width: 72, height: 72 })
   }
+})
+
+test('recommendations meet the mascot edge and stay inside the same monitor work area', () => {
+  const area = { x: -800, y: -100, width: 800, height: 600 }
+  const nearLeft = mascotBounds({ x: -800, y: 0 })
+  assert.deepEqual(suggestionPanelBounds(nearLeft, area, 140), { x: -800, y: 72, width: 344, height: 140 })
+  const nearBottom = mascotBounds({ x: -72, y: 428 })
+  assert.deepEqual(suggestionPanelBounds(nearBottom, area, 900), { x: -344, y: 68, width: 344, height: 360 })
 })

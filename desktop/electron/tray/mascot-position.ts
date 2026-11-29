@@ -6,6 +6,20 @@ export function mascotBounds({ x, y }: Point): Rectangle {
   return { x, y, width: mascotSize, height: mascotSize }
 }
 
+export function suggestionPanelBounds(icon: Rectangle, area: Rectangle, contentHeight: number): Rectangle {
+  const width = Math.min(344, area.width)
+  const wanted = Math.min(360, Math.max(76, Math.ceil(contentHeight)))
+  const below = area.y + area.height - (icon.y + icon.height)
+  const above = icon.y - area.y
+  const down = below >= wanted || below >= above
+  const height = Math.max(1, Math.min(wanted, down ? below : above))
+  return {
+    x: Math.max(area.x, Math.min(icon.x, area.x + area.width - width)),
+    y: down ? icon.y + icon.height : icon.y - height,
+    width, height,
+  }
+}
+
 export function placeMascot(position: Point | undefined, areas: Rectangle[], fallback: Rectangle): Point {
   let area: Rectangle | undefined
   let bestOverlap = 0

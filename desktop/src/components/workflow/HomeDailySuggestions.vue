@@ -1,18 +1,14 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { localDay, type DailyHomeList, type DailyItemRef, type FeedbackChoice } from '../../../shared/daily-suggestions'
-import { useMainViewTabs } from '../../composables/useMainViewTabs'
-import { useWorkspace } from '../../composables/useWorkspace'
 import { showToast } from '../../composables/useToast'
 import ConfirmDialog from '../shared/ConfirmDialog.vue'
-import { pendingMailTarget } from '../mailbox/mail-navigation'
-import { pendingRelease, unsavedReview } from './daily-navigation'
+import { useDailySuggestionNavigation } from './daily-navigation'
 import Icon from '../shared/Icon.vue'
 import DailySuggestionRows from './DailySuggestionRows.vue'
 
 const list = ref<DailyHomeList | null>(null)
-const tabs = useMainViewTabs()
-const { selectProduct, activeProductId } = useWorkspace()
+const navigate = useDailySuggestionNavigation()
 const busy = ref(new Set<string>())
 const errors = ref<Record<string, string>>({})
 const skipId = ref('')
@@ -54,42 +50,12 @@ async function feedback(id: string, choice: FeedbackChoice) {
 async function openTarget(id: string, discardApproved = false) {
   const row = itemRef(id)
   const request = ++navigation
-  const productBefore = activeProductId.value
-  const valid = (product = productBefore) => isCurrent(row) && request === navigation && activeProductId.value === product &&
-    list.value?.items.some(item => item.id === id && item.feedback.state === 'pending')
+  const valid = () => isCurrent(row) && request === navigation &&
+    !!list.value?.items.some(item => item.id === id && item.feedback.state === 'pending')
   discardFor.value = ''
   delete errors.value[id]
   try {
-    const target = await window.ftcs!.resolveDailySuggestionTarget(row)
-    if (!valid()) return
-    if (target.kind === 'mail_message') {
-      const state = await window.ftcs!.mailbox.snapshot()
-      if (!valid()) return
-      if (state.active !== target.account_id || state.context.root !== row.workspaceContext.root)
-        throw new Error('当前托管邮箱已改变')
-      pendingMailTarget.value = { context: state.context, account: target.account_id, contact: target.contact_id, message: target.message_id, suggestion: true }
-      await tabs.openPageTab('mailbox')
-    } else if (target.kind === 'site_commit') {
-      pendingRelease.value = { root: row.workspaceContext.root, commit: target }
-      await tabs.openPageTab('site')
-    } else {
-      const edits = unsavedReview.value
-      if (edits && (edits.product !== target.product_id || (target.kind === 'outreach_draft' &&
-          (edits.lead !== target.lead_id || edits.recipient !== target.recipient_key || edits.draftId !== target.draft_id)))) {
-        if (!discardApproved) { discardFor.value = id; return }
-        edits.discard()
-      }
-      if (target.product_id !== activeProductId.value) {
-        await selectProduct(target.product_id)
-        if (!valid(target.product_id)) return
-      }
-      if (target.kind === 'explore') await tabs.openPageTab('explore')
-      else {
-        const query = { productId: target.product_id, leadId: target.lead_id, suggestion: row.itemId + '/' + request }
-        if (target.kind === 'lead') await tabs.openPageTab('leads', query)
-        else await tabs.openPageTab('email', { ...query, recipientKey: target.recipient_key, draftId: target.draft_id })
-      }
-    }
+    if (await navigate(row, valid, discardApproved) === 'confirm') discardFor.value = id
   } catch (err) {
     if (active && request === navigation) errors.value[id] = errorText(err)
   }

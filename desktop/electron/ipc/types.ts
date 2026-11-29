@@ -122,6 +122,7 @@ export const IPC = {
   WORKFLOW_RELEASE: 'workflow:release',
   SCHEDULE_RENDERER_READY: 'schedule:renderer-ready',
   DAILY_SUGGESTIONS_RESOLVE: 'suggestions:resolve',
+  DAILY_SUGGESTIONS_OPEN: 'suggestions:open',
   DAILY_SUGGESTIONS_FEEDBACK: 'suggestions:feedback',
   DAILY_SUGGESTIONS_GET: 'suggestions:get',
   DAILY_SUGGESTIONS_GENERATE: 'suggestions:generate',
