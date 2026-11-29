@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { test, type TestContext } from 'node:test'
+import { SuggestionAttempt, readList, recoverList } from './store'
+import { checkSuggestionRead } from './files'
+import { DailySuggestionRunner } from './runner'
+import { TaskLifecycle, type Begin, type TaskRecord } from '../tasks/lifecycle'
+import type { OpencodeClient } from '@opencode-ai/sdk/v2'
+
+function fixture(t: TestContext) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-dw02-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const write = (relative: string, value: unknown) => {
+    const dest = path.join(root, relative)
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    fs.writeFileSync(dest, JSON.stringify(value) + '\n')
+  }
+  const account = randomUUID(),
+    contact = randomUUID(),
+    message = randomUUID()
+  write('data/mail/workspace.json', { active_account_id: account })
+  const folder = 'data/mail/accounts/' + account + '/messages/'
+  const row = {
+    message_id: message,
+    direction: 'incoming',
+    conversation_contact_ids: [contact],
+    ingested_at: new Date().toISOString(),
+  }
+  write(folder + '2026-10.jsonl', row)
+  const item = {
+    action: 'reply_to_mail',
+    title: '回复交期',
+    basis: '客户询问交期',
+    evidence: [{ use_target: true }],
+    target: { kind: 'mail_message', account_id: account, contact_id: contact, message_id: message },
+  }
+  return { root, write, item, folder, account, row }
+}
+
+test('save checks references, preserves feedback on retry, and advances only a successful window', async (t) => {
+  const { root, write, item, account } = fixture(t)
+  const attempt = new SuggestionAttempt(root, '2026-11-28')
+  const ctx = attempt.begin()
+  assert.equal(ctx.coverage_from, null)
+  const task_id = randomUUID()
+  const submit = (items: unknown[]) => attempt.submit({ task_id, outcome: 'has_items', items }, () => {})
+  await assert.rejects(submit([{ ...item, target: { ...item.target, contact_id: randomUUID() } }]), /会话/)
+  assert.equal(attempt.current().generation.state, 'running')
+  assert.equal((await submit([item, item])).item_count, 1)
+  const list = attempt.current()
+  list.items[0].feedback = { state: 'not_applicable', reason: '同事跟进' }
+  write('data/suggestions/2026-11/2026-11-28.json', list)
+  assert.equal((await submit([])).already_saved, true)
+  assert.deepEqual(attempt.finish('cancelled', '迟到取消'), list)
+  const next = new SuggestionAttempt(root, '2026-11-29')
+  assert.equal(next.begin().coverage_from, ctx.coverage_through)
+  await assert.rejects(
+    next.submit({ task_id, outcome: 'has_items', items: [item] }, () => {}),
+    /不适用/,
+  )
+  write('data/mail/workspace.json', { active_account_id: randomUUID() })
+  await assert.rejects(
+    next.submit({ task_id, outcome: 'has_items', items: [item] }, () => {}),
+    /托管邮箱/,
+  )
+  write('data/mail/workspace.json', { active_account_id: account })
+  assert.equal(recoverList(root, next.day)?.generation.state, 'failed')
+  const retry = new SuggestionAttempt(root, next.day)
+  assert.equal(retry.begin().coverage_from, ctx.coverage_through)
+  await assert.rejects(
+    next.submit({ task_id, outcome: 'nothing_due', items: [] }, () => {}),
+    /替换/,
+  )
+  await retry.submit({ task_id, outcome: 'nothing_due', items: [] }, () => {})
+  assert.equal(readList(root, retry.day)?.generation.outcome, 'nothing_due')
+})
+
+test('filtered reads reject out-of-scope directories, other mailboxes and symlinks', (t) => {
+  const { root, write, folder } = fixture(t)
+  checkSuggestionRead(root, 'grep', { path: folder })
+  for (const args of [
+    { path: root },
+    { path: folder + '../../../' },
+    { path: 'data/mail/accounts/' + randomUUID() + '/messages' },
+    { path: folder, include: '../**' },
+  ])
+    assert.throws(() => checkSuggestionRead(root, 'grep', args))
+  write('private.json', {})
+  fs.symlinkSync(path.join(root, 'private.json'), path.join(root, folder, 'alias'))
+  assert.throws(() => checkSuggestionRead(root, 'glob', { path: folder, pattern: '*' }), /符号链接/)
+  assert.throws(() => checkSuggestionRead(root, 'read', { filePath: folder + 'alias' }), /符号链接/)
+})
+
+test('drafts, R1 exploration and site commits use their actual product, slot, round and release', async (t) => {
+  const { root, write } = fixture(t)
+  const a = new SuggestionAttempt(root, '2026-11-29')
+  a.begin()
+  const submit = (action: string, target: object, evidence: object[]) =>
+    a.submit(
+      {
+        task_id: randomUUID(),
+        outcome: 'has_items',
+        items: [{ action, target, evidence, title: '今天处理', basis: '已核实记录' }],
+      },
+      () => {},
+    )
+  write('data/products/P/profile.json', { id: 'P', status: 'ready' })
+  write('data/leads/P/scored.json', { leads: [{ id: 'L', product_id: 'P' }] })
+  const draft = { id: 'D', lead_id: 'L', product_id: 'P', status: 'approved', subject: 's', body: 'b' }
+  write('data/emails/L/company2/draft.json', draft)
+  const target = {
+    kind: 'outreach_draft',
+    product_id: 'P',
+    lead_id: 'L',
+    recipient_key: 'company2',
+    draft_id: 'D',
+  }
+  await assert.rejects(submit('review_outreach_draft', target, [{ use_target: true }]), /已处理/)
+  write('data/exploration/P/runs/R.json', { id: 'R', product_id: 'P', rounds: ['R2'], status: 'completed' })
+  await assert.rejects(
+    submit('run_web_search', { kind: 'explore', product_id: 'P' }, [
+      { ref: { kind: 'exploration_run', product_id: 'P', run_id: 'R' } },
+    ]),
+    /渠道/,
+  )
+  const sha = 'b'.repeat(40)
+  write('.ftcs/site-release.json', {
+    version: 1,
+    createdRepositories: [],
+    target: { id: 12, branch: 'main' },
+    commitSha: sha,
+    lastOnline: { target: { id: 12, branch: 'main' }, commitSha: sha },
+  })
+  await assert.rejects(
+    submit('check_site_release', { kind: 'website' }, [
+      { ref: { kind: 'site_commit', repo_id: 12, branch: 'main', commit_sha: sha } },
+    ]),
+    /上线/,
+  )
+  write('data/emails/L/company2/draft.json', { ...draft, status: 'pending_review' })
+  assert.equal((await submit('review_outreach_draft', target, [{ use_target: true }])).item_count, 1)
+})
+
+test('a workspace run requires begin, the owner session, and a save before done', async (t) => {
+  const { root } = fixture(t)
+  const records: TaskRecord[] = []
+  const runner = new DailySuggestionRunner(() => root, new TaskLifecycle((r) => records.push(r)))
+  let unlock!: () => void
+  let entered!: (value: Begin) => void
+  const started = new Promise<Begin>((ok) => {
+    entered = ok
+  })
+  const wait = new Promise<void>((ok) => {
+    unlock = ok
+  })
+  const client = {
+    session: {
+      create: async () => ({ data: { id: 'daily' } }),
+      prompt: async ({ parts }: { parts: Array<{ text: string }> }) => {
+        entered(JSON.parse(parts[0].text.match(/完整参数为 (.+?)。按 prepared/)![1]))
+        await wait
+        return { data: { info: {} } }
+      },
+      abort: async () => {
+        unlock()
+      },
+    },
+  } as unknown as OpencodeClient
+  const job = runner.generate(client, false)
+  const request = await started
+  assert.equal(runner.generate(client, true), job)
+  assert.throws(() => runner.guard('daily', 'edit', {}))
+  assert.throws(() => runner.guard('daily', 'read', { filePath: 'data/mail/workspace.json' }))
+  const task = await runner.begin('daily', request)
+  const done = { task_id: task.task_id, outcome: 'succeeded' as const, message: '完成' }
+  assert.throws(() => runner.done('daily', done), /先保存/)
+  const ctx = {
+    sessionID: 'daily',
+    callID: 'save',
+    taskID: task.task_id,
+    tool: 'lead-store_daily_suggestions_save',
+  }
+  const input = { task_id: task.task_id, outcome: 'insufficient_data', items: [] }
+  await assert.rejects(runner.save({ ...ctx, sessionID: 'chat' }, input))
+  await assert.rejects(runner.save(ctx, { ...input, task_id: randomUUID() }))
+  await runner.save(ctx, input)
+  await runner.cancel()
+  assert.ok((await job).ok)
+  assert.equal(records.at(-1)?.state, 'succeeded')
+  assert.equal((await runner.generate(null, true)).ok, true)
+})
+
+test('a second generator cannot interrupt the live day; a recovered orphan can retry', async (t) => {
+  const { root } = fixture(t)
+  const { claimDay } = await import('./store')
+  const day = '2026-11-29'
+  const release = claimDay(root, day)!
+  const attempt = new SuggestionAttempt(root, day)
+  attempt.begin()
+  assert.equal(claimDay(root, day), undefined)
+  assert.equal(recoverList(root, day)?.generation.state, 'running')
+  release()
+  assert.equal(recoverList(root, day)?.generation.state, 'failed')
+})
+
+test('a reply synchronized while generating invalidates its quoted target; cancellation before save writes no items', async (t) => {
+  const { root, item, folder, row, write } = fixture(t)
+  const attempt = new SuggestionAttempt(root, '2026-11-29')
+  attempt.begin()
+  write(folder + '2026-11.jsonl', {
+    ...row,
+    message_id: randomUUID(),
+    direction: 'outgoing',
+    ingested_at: '2028-01-01T00:00:00Z',
+    quoted_message_id: item.target.message_id,
+  })
+  const input = { task_id: randomUUID(), outcome: 'has_items', items: [item] }
+  await assert.rejects(
+    attempt.submit(input, () => {}),
+    /后续往来/,
+  )
+  attempt.finish('cancelled', '用户取消')
+  await assert.rejects(
+    attempt.submit(input, () => {}),
+    /已结束/,
+  )
+  assert.deepEqual(attempt.current().items, [])
+})

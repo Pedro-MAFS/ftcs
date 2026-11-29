@@ -510,6 +510,8 @@ const api = {
     ipcRenderer.invoke(IPC.PROFILE_GENERATE, input),
   abortProfile: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.PROFILE_ABORT),
   createAgentSession: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke(IPC.AGENT_CREATE_SESSION),
+  getDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_GET),
+  generateDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_GENERATE),
   currentAgentSession: (): Promise<string | null> => ipcRenderer.invoke(IPC.AGENT_CURRENT_SESSION),
   pickAgentReferences: (): Promise<ChatReferenceView[]> => ipcRenderer.invoke(IPC.AGENT_PICK_REFERENCES),
   addAgentReference: (input: { kind: 'library' | 'website' | 'profile'; value: string }): Promise<ChatReferenceView> => ipcRenderer.invoke(IPC.AGENT_ADD_REFERENCE, input),

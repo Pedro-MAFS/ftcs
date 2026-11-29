@@ -2,6 +2,7 @@ import { getSettingsSnapshot } from '../settings/settings-service'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { DailySuggestionRunner, suggestionSkill } from '../suggestions/runner'
 import { TaskLifecycle, type Begin, type Done, type TaskRecord, type TaskSkill, isActive } from '../tasks/lifecycle'
 import type { ToolIdentity } from '../tasks/bridge'
 import { listLeadsSnapshot } from '../leads/leads-reader'
@@ -874,6 +875,7 @@ export function capDraftOutreachLeadIds(
 
 export interface AgentRunHooks {
   lifecycle?: boolean
+  onDailyTask?: (record: TaskRecord) => void
   refreshPlaces?: () => Promise<void>
   reloadRuntime?: () => Promise<void>
   siteTool?: (name: string, root: string, stillActive: () => boolean, args: Record<string, unknown>) => Promise<unknown>
@@ -948,6 +950,11 @@ export class AgentRunController {
   private deadline?: ReturnType<typeof setTimeout>
   private cleanup = Promise.resolve()
   private readonly lifecycle = new TaskLifecycle((record) => {
+    if (record.task_type === suggestionSkill) {
+      const day = this.suggestions.currentDay
+      if (day) this.hooks.onDailyTask?.({ ...record, suggestion_date: day })
+      return
+    }
     if (isActive(record.state)) {
       this.currentEmit?.({ type: 'task.changed', task: record })
       if (record.state === 'running' && !this.deadline) {
@@ -982,6 +989,26 @@ export class AgentRunController {
     this.currentEmit?.({ type: 'task.changed', task: record })
   })
 
+  private readonly suggestions = new DailySuggestionRunner(getWorkspaceRoot, this.lifecycle)
+  getDailySuggestions() { return this.suggestions.today() ?? null }
+
+  generateDailySuggestions() {
+    return this.suggestions.generate(this.getClient(), this.isRunning() || this.dialogueActive)
+  }
+
+  guardSuggestionTool(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean) {
+    if (!this.suggestions.owns(context.sessionID)) {
+      if (restricted) throw new Error('建议会话已结束')
+      return false
+    }
+    this.suggestions.guard(context.sessionID, context.tool, args)
+    return true
+  }
+
+  saveSuggestions(context: ToolIdentity, args: Record<string, unknown>) {
+    return this.suggestions.save(context, args)
+  }
+
   private taskTimeout(task: TaskRecord): number {
     const minute = 60_000
     switch (task.task_type) {
@@ -1000,6 +1027,7 @@ export class AgentRunController {
   }
 
   disconnect() {
+    void this.suggestions.cancel('任务服务已断开').catch(error => console.warn(error))
     this.dialogueToken++
     this.launchAbort?.abort()
     if (this.sessionId) this.lifecycle.interrupt(this.sessionId, 'interrupted', '任务服务已断开')
@@ -1120,6 +1148,8 @@ export class AgentRunController {
   }
 
   async begin(session: string, request: Begin) {
+    if (this.suggestions.owns(session)) return this.suggestions.begin(session, request)
+    if (request.task_type === suggestionSkill) throw new Error('请使用工作区每日建议生成入口')
     if (session !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
       throw new Error('会话已结束')
     const trusted = this.buttonRequest
@@ -1144,6 +1174,7 @@ export class AgentRunController {
   }
 
   authorize(context: ToolIdentity, args: Record<string, unknown>) {
+    if (this.suggestions.owns(context.sessionID)) return this.suggestions.authorize(context, args)
     if (context.sessionID !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
       throw new Error('工具调用不属于当前任务会话')
     const name = context.tool.slice('lead-store_'.length)
@@ -1165,6 +1196,7 @@ export class AgentRunController {
       return task.task_id
     }
     const allowed: Record<TaskSkill, string[]> = {
+      'generate-daily-suggestions': [],
       'extract-product-profile': ['inputs_ensure_dir', 'product_save'],
       'expand-keywords': ['keywords_save'],
       'discover-leads': discoveryWrites,
@@ -1271,6 +1303,7 @@ export class AgentRunController {
   }
 
   async done(session: string, request: Done) {
+    if (this.suggestions.owns(session)) return this.suggestions.done(session, request)
     const record = this.lifecycle.done(session, request, (task) => {
       const pid = task.scope.product_id!
       const wrote = (name: string) => this.completedWrites.has(name)
@@ -1339,6 +1372,7 @@ export class AgentRunController {
   private async checkTaskEnvironment(request: Begin, hasWebsites?: boolean) {
     if (!this.hooks.preflight) return
     const skill = request.task_type
+    if (skill === suggestionSkill) throw new Error('请使用工作区每日建议生成入口')
     if (skill === 'extract-product-profile' && !request.scope.product_id && hasWebsites == null) {
       hasWebsites = !!resolveChatProfileSources(request.parameters.library_sources ?? [], getWorkspaceRoot())
         .websitePaths.length
@@ -1630,11 +1664,12 @@ export class AgentRunController {
   }
 
   isRunning(): boolean {
-    return this.running || !!this.lifecycle.current || !!this.buttonRequest || this.creatingSession
+    return this.suggestions.busy || this.running || !!this.lifecycle.current || !!this.buttonRequest || this.creatingSession
   }
 
   /** 新任务开始：卸掉上一段订阅，并打断进行中的自由回复。不把自由回复记成任务失败。 */
   private beginTaskRun(): AbortSignal {
+    if (this.suggestions.busy) throw new Error('智能体正在生成今日建议')
     this.permissionFailureHandled = false
     this.deferChatStart = false
     this.chatTaskAbort = null
@@ -1854,6 +1889,7 @@ export class AgentRunController {
   }
 
   async abortCurrent(): Promise<void> {
+    if (this.suggestions.busy) return this.suggestions.cancel()
     this.launchAbort?.abort()
     if (this.sessionId) this.lifecycle.interrupt(this.sessionId, 'cancelled', '用户已中止')
     this.chatLaunchToken += 1
@@ -1918,7 +1954,7 @@ export class AgentRunController {
     const client = this.getClient()
     const plan = planFreeDialogue({
       text,
-      running: this.running || this.creatingSession || (!!this.buttonRequest && !fromButton),
+      running: this.suggestions.busy || this.running || this.creatingSession || (!!this.buttonRequest && !fromButton),
       clientReady: client != null,
       hasSession: Boolean(this.sessionId),
       hasReferences: references.length > 0,

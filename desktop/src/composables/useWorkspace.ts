@@ -239,6 +239,7 @@ const taskLabels = {
 }
 
 function applyTask(task: Task, fromSnapshot = false): void {
+  if (task.task_type === 'generate-daily-suggestions') return
   const prev = latestTask.value
   if (prev?.task_id === task.task_id && prev.revision >= task.revision) return
   if (fromSnapshot && prev && prev.task_id !== task.task_id) return

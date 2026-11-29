@@ -115,6 +115,8 @@ export const IPC = {
   AGENT_ADD_REFERENCE: 'agent:add-reference',
   AGENT_DISCARD_REFERENCES: 'agent:discard-references',
   AGENT_CREATE_SESSION: 'agent:create-session',
+  DAILY_SUGGESTIONS_GET: 'suggestions:get',
+  DAILY_SUGGESTIONS_GENERATE: 'suggestions:generate',
   AGENT_CURRENT_SESSION: 'agent:current-session',
   AGENT_NOTE_PRODUCT: 'agent:note-product',
   APP_OPEN_EXTERNAL: 'app:open-external',

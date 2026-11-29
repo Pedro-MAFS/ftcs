@@ -43,6 +43,8 @@
 
 业务操作结束后调用 lead-store.task_done，传 protocol_version=1、新 UUID request_id、原 task_id、outcome 和简短中文 message。成功用 succeeded，有结果但未完成用 partial，全部失败用 failed，用户中止用 cancelled。result 可带 completed_count、skipped_count，探索任务还应返回本次 run_id。等待桌面确认后再向用户报告最终状态；重试同一结束请求时沿用其 request_id。消息中仅写结果摘要。
 
+每日建议由桌面创建专用会话，使用工作区级任务 generate-daily-suggestions，scope 和 parameters 传空对象。从 prepared 给出的近期变化入手，可按需回看更早的业务记录。通过 daily_suggestions_save 保存当日清单，收到回执后再 task_done。
+
 ## 独立站
 
 当前工作区 `website/` 是全局独立站项目，不与产品绑定。根据用户意图自行选择 `build-website` 等技能；不得把工作区其他目录直接引用为站点资源或构建依赖。权限由桌面端和工具规则决定，不能用提示词扩大权限或绕过拒绝。

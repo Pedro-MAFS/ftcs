@@ -15,7 +15,7 @@ import type { TaskRecord } from './lifecycle'
 // Set FTCS_TEST_OPENCODE to the pinned binary. The local provider scripts tool
 // calls while the actual OpenCode server, plugin, stdio MCP and runner execute.
 test(
-  'OpenCode binds begin, a real profile save and done to the original chat',
+  'OpenCode runs product tasks and saves the daily list in its own restricted session',
   {
     skip: !process.env.FTCS_TEST_OPENCODE,
     timeout: 110_000,
@@ -35,6 +35,9 @@ test(
       process.chdir(previous)
       fs.rmSync(dir, { recursive: true, force: true })
     })
+    fs.cpSync(path.join(workspace, 'skills/generate-daily-suggestions'), path.join(dir, 'skills/generate-daily-suggestions'), { recursive: true })
+    let testProduct = ''
+    let suggestionTools = ''
     const model = http.createServer(async (req, res) => {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -47,7 +50,19 @@ test(
       const content = turn[0]?.content
       const text = typeof content === 'string' ? content : content?.map((part: {text?: string}) => part.text ?? '').join('') ?? ''
       const button = text.match(/lead-store\.task_begin：(.+?)。使用返回的 prepared/)
-      const script = button
+      const daily = text.match(/完整参数为 (\{.+?\})。按 prepared/)
+      if (daily) suggestionTools = JSON.stringify(replies)
+      const script = daily ? [
+        ['skill', {name: 'generate-daily-suggestions'}],
+        ['task_begin', JSON.parse(daily[1])],
+        ['read', {filePath: path.join(dir, 'config/scoring-rules.yaml')}],
+        ['read', {filePath: path.join(dir, 'data/products', states.find(s => s.scope.product_id)?.scope.product_id || '', 'profile.json')}],
+        ['daily_suggestions_save', {task_id: current?.task_id, outcome: 'has_items', items: [{
+          action: 'follow_up_lead', title: '核对 Northstar 的采购联系人', basis: '线索已评分，采购联系人尚待核对。',
+          target: {kind:'lead',product_id:testProduct,lead_id:'lead_buyer'}, evidence: [{use_target:true}],
+        }]}],
+        ['task_done', {protocol_version: 1, request_id: randomUUID(), task_id: current?.task_id, outcome: 'succeeded', message: '今日建议已保存'}],
+      ] : button
         ? [
             [
               'task_begin',
@@ -115,7 +130,7 @@ test(
                 id: 'call_' + randomUUID(),
                 type: 'function',
                 function: {
-                  name: call[0] === 'question' ? 'question' : 'lead-store_' + call[0],
+                  name: ['skill','question','read'].includes(String(call[0])) ? call[0] : 'lead-store_' + call[0],
                   arguments: JSON.stringify(call[1]),
                 },
               },
@@ -149,7 +164,7 @@ test(
     })
     const port = (model.address() as { port: number }).port
     let client: Awaited<ReturnType<typeof createOpencode>>['client'] | null = null
-    const runner = new AgentRunController(() => client, { lifecycle: true })
+    const runner = new AgentRunController(() => client, { lifecycle: true, onDailyTask: task => states.push(task) })
     const bridge = await openTaskBridge(() => runner)
     t.after(() => bridge.close())
     const env = {
@@ -177,6 +192,7 @@ test(
       timeout: 50_000,
       config: {
         plugin: [pathToFileURL(path.join(workspace, 'config/opencode/task-context.mjs')).href],
+        skills: { paths: [path.join(dir, 'skills')] },
         model: 'fixture/local',
         small_model: 'fixture/local',
         permission: { '*': 'allow' },
@@ -244,5 +260,21 @@ test(
     assert.notEqual(next.session_id, profile.session_id)
     assert.equal(next.state, 'succeeded', next.message)
     await runner.waitForFinishedButton()
+    testProduct = profile.scope.product_id!
+    const leads = path.join(dir, 'data/leads', testProduct)
+    fs.mkdirSync(leads, { recursive: true })
+    fs.writeFileSync(path.join(leads, 'scored.json'), JSON.stringify({leads:[{id:'lead_buyer',product_id:testProduct,company:{name:'Northstar'}}]}))
+    const chat = runner.currentChatSessionId()
+    const daily = await runner.generateDailySuggestions()
+    assert.ok(daily.ok, JSON.stringify(daily))
+    assert.equal(daily.list.generation.outcome, 'has_items')
+    assert.equal(daily.list.items[0].target.kind, 'lead')
+    assert.match(suggestionTools, /先看近期变化/)
+    assert.match(suggestionTools, /业务资料范围/)
+    assert.ok(suggestionTools.includes('测试产品'), String(JSON.parse(suggestionTools)[3]?.content).slice(0,1000))
+    assert.equal(runner.currentChatSessionId(), chat)
+    const suggestions = states.filter(task => task.task_type === 'generate-daily-suggestions')
+    assert.deepEqual(suggestions.map(task => task.state), ['preparing','running','succeeded'])
+    assert.notEqual(suggestions[0].session_id, chat)
   },
 )

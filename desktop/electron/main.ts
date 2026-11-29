@@ -23,6 +23,7 @@ import { openSitePreviewTab } from './browser-runtime/builtin-browser-window'
 import { clearVerifiedPreviewTargets } from './browser-runtime/cdp-filter'
 import { markExplorationRunFailed } from './exploration/exploration-writer'
 import { TaskJournal } from './tasks/journal'
+import { readList as readDailyList } from './suggestions/store'
 import type { TaskSkill } from './tasks/lifecycle'
 import { recipientKeyFromEmail as slotKeyForEmail } from './emails/emails-reader'
 import {
@@ -405,6 +406,7 @@ function getAgentRunner(): AgentRunController {
       refreshPlaces: () => runtime ? runtime.refreshPlacesMcp() : Promise.reject(new Error('服务未就绪')),
       siteTool: (name, root, stillActive, args) => siteAgentActions.execute(name, root, stillActive, args),
       lifecycle: true,
+      onDailyTask: task => emitAgentEvent(null, { type: 'task.changed', task }),
     })
   }
   return agentRunner
@@ -415,6 +417,14 @@ function getTaskJournal() {
   const root = getWorkspaceRoot()
   if (taskJournal?.root !== root) {
     const journal = new TaskJournal(root, task => {
+      if (task.task_type === 'generate-daily-suggestions' && task.suggestion_date) {
+        const list = readDailyList(root, task.suggestion_date)
+        if (list?.generation.attempt_id === task.task_id && list.generation.state === 'ready') {
+          task.state = 'succeeded'
+          task.message = '今日建议已保存'
+          task.finished_at = list.generation.finished_at
+        }
+      }
       if (task.scope.product_id && task.run_id) markExplorationRunFailed(task.scope.product_id, task.run_id, task.message, root)
     })
     taskJournal = { root, journal }
@@ -2289,6 +2299,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.AGENT_CREATE_SESSION, (event) =>
     getAgentRunner().createChatSession(payload => emitAgentEvent(event.sender, payload)),
   )
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_GET, () => getAgentRunner().getDailySuggestions())
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_GENERATE, async () => {
+    try { return await getAgentRunner().generateDailySuggestions() }
+    catch (error) { return { ok: false, message: error instanceof Error ? error.message : '建议生成失败' } }
+  })
   ipcMain.handle(IPC.AGENT_CURRENT_SESSION, () => getAgentRunner().currentChatSessionId())
   ipcMain.handle(IPC.AGENT_PICK_REFERENCES, async (event) => {
     const root = getWorkspaceRoot()

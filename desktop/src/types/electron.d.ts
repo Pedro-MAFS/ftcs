@@ -1193,6 +1193,8 @@ declare global {
       generateProfile: (input: ProfileGenerateInput) => Promise<ProfileGenerateResult>
       abortProfile: () => Promise<{ ok: boolean }>
       createAgentSession: () => Promise<{ ok: boolean; message: string }>
+      getDailySuggestions: () => Promise<import('../../shared/daily-suggestions').DailyList | null>
+      generateDailySuggestions: () => Promise<import('../../shared/daily-suggestions').SuggestionResult>
       currentAgentSession: () => Promise<string | null>
       pickAgentReferences: () => Promise<ChatReferenceView[]>
       addAgentReference: (input: { kind: 'library' | 'website' | 'profile'; value: string }) => Promise<ChatReferenceView>

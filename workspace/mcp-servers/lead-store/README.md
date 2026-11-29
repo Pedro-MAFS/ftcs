@@ -77,3 +77,7 @@ npm test
 - 探索记录：`data/exploration/{product_id}/runs/{run_id}.json`
 - 输入归档：`data/products/{product_id}/inputs/`
 - 就绪度阈值：`config/scoring-rules.yaml` → `profile_readiness_threshold`
+
+## 工作区每日建议
+
+桌面专用建议会话用 `task_begin` 启动 `generate-daily-suggestions`，传空的 `scope` 和 `parameters`。取得 `task_id` 后调用 `daily_suggestions_save({ task_id, outcome, items, note? })`。每项包含 `action, title, basis, target, evidence`。有事项使用 `has_items`，无待办或资料不足分别使用 `nothing_due`、`insufficient_data` 和空数组。工具通过宿主会话票据请求桌面核实引用和写入当天清单。成功返回 `{ ok, date, item_count, already_saved }`；同一活动任务重复保存保留首次结果。收到回执后调用 `task_done(succeeded)`。读取错误时直接使用 `task_done(failed)`。
