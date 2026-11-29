@@ -76,6 +76,27 @@ function mcpOk(
   }
 }
 
+export function modelConfigurationCheck(settings: ReturnType<typeof getSettingsSnapshot>): AgentPreflightCheck {
+  let modelOk = false
+  let modelDetail = ''
+  if (settings.channelMode === 'official') {
+    modelOk = Boolean(settings.officialProvisioned && settings.model?.trim())
+    modelDetail = modelOk
+      ? `官方通道 · ${settings.model}`
+      : settings.officialProvisioned
+        ? '请选择官方通道模型'
+        : '请先登录并开通官方通道（设置 → 模型通道 → 开通官方通道）'
+  } else {
+    modelOk = Boolean(
+      settings.apiKeySet && settings.model?.trim() && settings.baseUrl?.trim(),
+    )
+    modelDetail = modelOk
+      ? `自定义 · ${settings.model}`
+      : '请到设置填写自定义 API Key、Base URL，并确认模型 ID'
+  }
+  return { id: 'model', label: '大模型配置', ok: modelOk, detail: modelDetail }
+}
+
 /**
  * Agent 任务启动前门禁：OpenCode / 模型 Key / 搜索 Key / 关键 MCP。
  */
@@ -130,29 +151,7 @@ export async function runAgentPreflight(
   }
 
   const settings = getSettingsSnapshot()
-  let modelOk = false
-  let modelDetail = ''
-  if (settings.channelMode === 'official') {
-    modelOk = Boolean(settings.officialProvisioned && settings.model?.trim())
-    modelDetail = modelOk
-      ? `官方通道 · ${settings.model}`
-      : settings.officialProvisioned
-        ? '请选择官方通道模型'
-        : '请先登录并开通官方通道（设置 → 模型通道 → 开通官方通道）'
-  } else {
-    modelOk = Boolean(
-      settings.apiKeySet && settings.model?.trim() && settings.baseUrl?.trim(),
-    )
-    modelDetail = modelOk
-      ? `自定义 · ${settings.model}`
-      : '请到设置填写自定义 API Key、Base URL，并确认模型 ID'
-  }
-  checks.push({
-    id: 'model',
-    label: '大模型配置',
-    ok: modelOk,
-    detail: modelDetail,
-  })
+  checks.push(modelConfigurationCheck(settings))
 
   if (needsSearch(kind)) {
     let searchOk = false

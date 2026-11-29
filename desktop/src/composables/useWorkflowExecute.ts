@@ -108,7 +108,7 @@ export function useWorkflowExecute(options?: {
   currentStepLabel: Ref<string>
   currentPlanName: Ref<string>
   runWorkflowPreflight: (plan: WorkflowPlan) => Promise<string | null>
-  executePlan: (planId: string, schedule?: Pick<ScheduleTriggerPayload, 'scheduleId'>) => Promise<WorkflowExecuteResult>
+  executePlan: (planId: string, schedule?: Pick<ScheduleTriggerPayload, 'scheduleId' | 'executionId'>) => Promise<WorkflowExecuteResult>
   cancel: () => Promise<void>
 } {
   const running = workflowRunning
@@ -118,11 +118,23 @@ export function useWorkflowExecute(options?: {
 
   const { activeProductId } = useWorkspace()
 
-  async function executePlan(planId: string, schedule?: Pick<ScheduleTriggerPayload, 'scheduleId'>): Promise<WorkflowExecuteResult> {
+  async function executePlan(planId: string, schedule?: Pick<ScheduleTriggerPayload, 'scheduleId' | 'executionId'>): Promise<WorkflowExecuteResult> {
     if (running.value) {
       return { ok: false, message: '已有方案在执行中', completedSteps: 0 }
     }
 
+    let lease: string | undefined
+    try {
+      lease = schedule ? undefined : await window.ftcs?.claimManualWorkflow?.()
+      return await runPlan(planId, schedule, lease)
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error), completedSteps: 0 }
+    } finally {
+      if (lease) await window.ftcs?.releaseManualWorkflow(lease)
+    }
+  }
+
+  async function runPlan(planId: string, schedule?: Pick<ScheduleTriggerPayload, 'scheduleId' | 'executionId'>, lease?: string): Promise<WorkflowExecuteResult> {
     const plan = await loadWorkflowPlan(planId)
     if (!plan) {
       return { ok: false, message: `方案不存在：${planId}`, completedSteps: 0 }
@@ -166,7 +178,7 @@ export function useWorkflowExecute(options?: {
         failedStep = step.nodeId
         workflowAbortController.signal.throwIfAborted()
         if (!window.ftcs?.launchWorkflowStep) throw new Error('桌面任务通道未连接')
-        const taskId = await window.ftcs.launchWorkflowStep(step.nodeId, productId, schedule ? 'schedule' : 'workflow')
+        const taskId = await window.ftcs.launchWorkflowStep(step.nodeId, productId, schedule ? 'schedule' : 'workflow', schedule?.executionId ?? lease)
         const result = await waitForAgentDone(taskId, { signal: workflowAbortController.signal })
         if (!result.ok) throw new Error(result.message)
         failedStep = undefined

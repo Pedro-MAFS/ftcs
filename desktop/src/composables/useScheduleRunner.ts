@@ -28,12 +28,13 @@ export function useScheduleRunner(): {
   async function handleTrigger(payload: ScheduleTriggerPayload): Promise<void> {
     if (!window.ftcs?.markWorkflowScheduleRun) return
 
+    const execution = { scheduleId: payload.scheduleId, executionId: payload.executionId }
     if (running.value || generating.value || agentStatus.value === 'running') {
       await window.ftcs.markWorkflowScheduleRun({
-        scheduleId: payload.scheduleId,
+        ...execution,
         skipped: true,
       })
-      lastMessage.value = '定时任务已跳过：有任务进行中'
+      lastMessage.value = '定时任务排队中：有任务进行中'
       return
     }
 
@@ -43,7 +44,7 @@ export function useScheduleRunner(): {
       if (!profile || profile.status === 'deleted' || profile.status === 'archived') {
         reportFailure(`定时任务未执行：绑定的产品（${payload.productId}）已删除或不存在，请编辑或删除该定时任务。`)
         await window.ftcs.markWorkflowScheduleRun({
-          scheduleId: payload.scheduleId,
+          ...execution,
           skipped: false,
           ok: false,
         })
@@ -56,16 +57,16 @@ export function useScheduleRunner(): {
 
       if (activeProductId.value !== payload.productId) {
         await window.ftcs.markWorkflowScheduleRun({
-          scheduleId: payload.scheduleId,
-          skipped: true,
+          ...execution,
+          ok: false,
         })
-        lastMessage.value = '定时任务已跳过：无法切换到指定产品'
+        lastMessage.value = '定时任务未执行：无法切换到指定产品'
         return
       }
 
       const result = await executePlan(payload.planId, payload)
       await window.ftcs.markWorkflowScheduleRun({
-        scheduleId: payload.scheduleId,
+        ...execution,
         skipped: false,
         ok: result.ok,
       })
@@ -75,7 +76,7 @@ export function useScheduleRunner(): {
       const detail = err instanceof Error ? err.message : String(err)
       reportFailure(`定时任务未完成：${detail}`)
       await window.ftcs.markWorkflowScheduleRun({
-        scheduleId: payload.scheduleId,
+        ...execution,
         skipped: false,
         ok: false,
       })

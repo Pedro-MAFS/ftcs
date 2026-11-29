@@ -410,6 +410,7 @@ const api = {
   ): Promise<{ ok: true } | { ok: false; message: string }> =>
     ipcRenderer.invoke(IPC.SCHEDULE_DELETE, id),
   markWorkflowScheduleRun: (input: {
+    executionId?: string
     scheduleId: string
     skipped?: boolean
     ok?: boolean
@@ -434,8 +435,10 @@ const api = {
       handler(payload)
     }
     ipcRenderer.on(IPC.SCHEDULE_TRIGGER, listener)
+    ipcRenderer.send(IPC.SCHEDULE_RENDERER_READY, true)
     return () => {
       ipcRenderer.removeListener(IPC.SCHEDULE_TRIGGER, listener)
+      ipcRenderer.send(IPC.SCHEDULE_RENDERER_READY, false)
     }
   },
   saveSettings: (
@@ -510,6 +513,15 @@ const api = {
     ipcRenderer.invoke(IPC.PROFILE_GENERATE, input),
   abortProfile: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.PROFILE_ABORT),
   createAgentSession: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke(IPC.AGENT_CREATE_SESSION),
+  claimManualWorkflow: (): Promise<string> => ipcRenderer.invoke(IPC.WORKFLOW_CLAIM),
+  releaseManualWorkflow: (id: string) => ipcRenderer.invoke(IPC.WORKFLOW_RELEASE, id),
+  ensureDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_ENSURE),
+  retryDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_RETRY),
+  onDailySuggestionsChanged: (handler: () => void) => {
+    const listener = () => handler()
+    ipcRenderer.on(IPC.DAILY_SUGGESTIONS_CHANGED, listener)
+    return () => { ipcRenderer.removeListener(IPC.DAILY_SUGGESTIONS_CHANGED, listener) }
+  },
   getDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_GET),
   generateDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_GENERATE),
   currentAgentSession: (): Promise<string | null> => ipcRenderer.invoke(IPC.AGENT_CURRENT_SESSION),
@@ -611,7 +623,7 @@ const api = {
   approveEmailDraft: (input: ApproveEmailDraftInput): Promise<ApproveEmailDraftResult> =>
     ipcRenderer.invoke(IPC.EMAIL_DRAFT_APPROVE, input),
   taskSnapshot: () => ipcRenderer.invoke(IPC.TASK_SNAPSHOT),
-  launchWorkflowStep: (node: string, productId: string, origin: string) => ipcRenderer.invoke(IPC.WORKFLOW_LAUNCH_STEP, node, productId, origin),
+  launchWorkflowStep: (node: string, productId: string, origin: string, executionId?: string) => ipcRenderer.invoke(IPC.WORKFLOW_LAUNCH_STEP, node, productId, origin, executionId),
   onAgentEvent: (handler: (payload: AgentEventPayload) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: AgentEventPayload) => {
       handler(payload)

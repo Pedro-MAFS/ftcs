@@ -39,12 +39,12 @@ describe('scheduled task execution', () => {
     const workspace = useWorkspace()
     workspace.activeProductId.value = 'existing-product'
     assert.ok(trigger)
-    trigger({ scheduleId: 'schedule-1', productId: 'deleted-product', planId: 'plan-1', reason: 'due' })
+    trigger({ scheduleId: 'schedule-1', executionId: 'dispatch-1', productId: 'deleted-product', planId: 'plan-1', reason: 'due' })
     await new Promise<void>((resolve) => setImmediate(resolve))
 
     assert.equal(workspace.activeProductId.value, 'existing-product')
     assert.equal(plansRequested, 0)
-    assert.deepEqual(marks, [{ scheduleId: 'schedule-1', skipped: false, ok: false }])
+    assert.deepEqual(marks, [{ scheduleId: 'schedule-1', executionId: 'dispatch-1', skipped: false, ok: false }])
     const { toasts, dismissToast } = useToast()
     assert.match(toasts.value.at(-1)?.message ?? '', /产品.*已删除或不存在/)
     for (const toast of toasts.value) dismissToast(toast.id)
@@ -73,7 +73,7 @@ describe('scheduled task execution', () => {
       const observer = useWorkflowExecute()
       for (const outcome of ['success', 'failure', 'cancel']) {
         const scheduleId = 'schedule-' + outcome
-        trigger({ scheduleId, productId: 'p', planId: 'plan', reason: 'due' })
+        trigger({ scheduleId, executionId: outcome, productId: 'p', planId: 'plan', reason: 'due' })
         await flush()
         assert.equal(observer.runningScheduleId.value, scheduleId)
         assert.equal(useWorkflowExecute().currentStepLabel.value, '全网搜索')
@@ -84,7 +84,7 @@ describe('scheduled task execution', () => {
         }
         await flush()
         assert.equal(observer.runningScheduleId.value, null)
-        assert.deepEqual(marks.at(-1), { scheduleId, skipped: false, ok: outcome === 'success' })
+        assert.deepEqual(marks.at(-1), { scheduleId, executionId: outcome, skipped: false, ok: outcome === 'success' })
       }
       const manual = observer.executePlan('plan')
       await flush()

@@ -265,7 +265,14 @@ test(
     fs.mkdirSync(leads, { recursive: true })
     fs.writeFileSync(path.join(leads, 'scored.json'), JSON.stringify({leads:[{id:'lead_buyer',product_id:testProduct,company:{name:'Northstar'}}]}))
     const chat = runner.currentChatSessionId()
-    const daily = await runner.generateDailySuggestions()
+    const queued = runner.ensureDailySuggestions()!
+    assert.equal(queued.generation.state, 'queued')
+    assert.equal(runner.ensureDailySuggestions()?.generation.attempt_id, queued.generation.attempt_id)
+    runner.advanceDailySuggestions(true)
+    assert.equal(runner.isRunning(), false)
+    const waiting = runner.generateDailySuggestions(true)
+    runner.advanceDailySuggestions(false)
+    const daily = await waiting
     assert.ok(daily.ok, JSON.stringify(daily))
     assert.equal(daily.list.generation.outcome, 'has_items')
     assert.equal(daily.list.items[0].target.kind, 'lead')

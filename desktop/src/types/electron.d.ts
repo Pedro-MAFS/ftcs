@@ -282,6 +282,7 @@ export interface WorkflowSchedule {
   weekday?: number | null
   timeLocal: string
   lastRunAt?: string | null
+  lastDueAt?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -297,6 +298,7 @@ export interface WorkflowScheduleSaveInput {
 }
 
 export type ScheduleTriggerPayload = {
+  executionId?: string
   scheduleId: string
   productId: string
   planId: string
@@ -1117,6 +1119,7 @@ declare global {
         id: string,
       ) => Promise<{ ok: true } | { ok: false; message: string }>
       markWorkflowScheduleRun?: (input: {
+        executionId?: string
         scheduleId: string
         skipped?: boolean
         ok?: boolean
@@ -1193,6 +1196,11 @@ declare global {
       generateProfile: (input: ProfileGenerateInput) => Promise<ProfileGenerateResult>
       abortProfile: () => Promise<{ ok: boolean }>
       createAgentSession: () => Promise<{ ok: boolean; message: string }>
+      claimManualWorkflow: () => Promise<string>
+      releaseManualWorkflow: (id: string) => Promise<void>
+      ensureDailySuggestions: () => Promise<import('../../shared/daily-suggestions').DailyList | null>
+      retryDailySuggestions: () => Promise<import('../../shared/daily-suggestions').DailyList | null>
+      onDailySuggestionsChanged: (handler: () => void) => () => void
       getDailySuggestions: () => Promise<import('../../shared/daily-suggestions').DailyList | null>
       generateDailySuggestions: () => Promise<import('../../shared/daily-suggestions').SuggestionResult>
       currentAgentSession: () => Promise<string | null>
@@ -1271,7 +1279,7 @@ declare global {
       rejectEmailDraft: (input: RejectEmailDraftInput) => Promise<RejectEmailDraftResult>
       approveEmailDraft: (input: ApproveEmailDraftInput) => Promise<ApproveEmailDraftResult>
       taskSnapshot: () => Promise<import('../../electron/tasks/lifecycle').TaskRecord[]>
-      launchWorkflowStep: (node: WorkflowNodeId, productId: string, origin: 'workflow' | 'schedule') => Promise<string>
+      launchWorkflowStep: (node: WorkflowNodeId, productId: string, origin: 'workflow' | 'schedule', executionId?: string) => Promise<string>
       onAgentEvent: (handler: (payload: AgentEventPayload) => void) => () => void
       restartSidecar: () => Promise<AppStatus>
       getSidecarLogs: () => Promise<string[]>

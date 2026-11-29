@@ -11,6 +11,8 @@ export type WorkflowSchedule = {
   /** 本地时刻 HH:mm */
   timeLocal: string
   lastRunAt?: string | null
+  /** 本次实际处理的计划时刻，排队可能跨日。 */
+  lastDueAt?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -83,11 +85,8 @@ export function isDueNow(
   if (!due) return false
   const elapsed = now.getTime() - due.getTime()
   if (elapsed < 0 || elapsed >= graceMs) return false
-  if (schedule.lastRunAt) {
-    const last = Date.parse(schedule.lastRunAt)
-    if (Number.isFinite(last) && last >= due.getTime()) return false
-  }
-  return true
+  const last = Date.parse(schedule.lastDueAt ?? schedule.lastRunAt ?? '')
+  return !Number.isFinite(last) || last < due.getTime()
 }
 
 export function slotKey(scheduleId: string, due: Date): string {
@@ -104,7 +103,7 @@ export function nextScheduledAt(schedule: WorkflowSchedule, now: Date): Date | n
   if (!schedule.enabled || !isValidTimeLocal(schedule.timeLocal)) return null
   const [hours, minutes] = schedule.timeLocal.split(':').map(Number)
   const minuteStart = new Date(now).setSeconds(0, 0)
-  const lastRun = Date.parse(schedule.lastRunAt ?? '')
+  const lastRun = Date.parse(schedule.lastDueAt ?? schedule.lastRunAt ?? '')
   for (let offset = 0; offset <= 7; offset++) {
     const date = new Date(now)
     date.setDate(date.getDate() + offset)

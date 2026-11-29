@@ -2,6 +2,7 @@
 import { onActivated, onDeactivated, onMounted } from 'vue'
 import { useMainViewTabs } from '../composables/useMainViewTabs'
 import { useWorkflowPlanSelection } from '../composables/useWorkflowPlanSelection'
+import HomeDailySuggestions from '../components/workflow/HomeDailySuggestions.vue'
 import WorkflowSchedulePanel from '../components/workflow/WorkflowSchedulePanel.vue'
 import Icon from '../components/shared/Icon.vue'
 
@@ -31,6 +32,7 @@ const shortcuts = [
 
 <template>
   <section class="main-pane home-view" aria-label="首页">
+    <HomeDailySuggestions />
     <WorkflowSchedulePanel :plans="plans" />
     <p v-if="loadError" role="alert">方案加载失败：{{ loadError }} <button type="button" @click="reloadPlans()">重试</button></p>
     <section aria-labelledby="home-shortcuts">
@@ -40,10 +42,6 @@ const shortcuts = [
           <Icon :name="item.icon" :size="18" />{{ item.title }}
         </button>
       </div>
-    </section>
-    <section class="home-suggestions" aria-labelledby="home-suggestions">
-      <Icon name="sparkles" :size="18" />
-      <div><h2 id="home-suggestions">工作建议</h2><p>工作建议将在后续版本开放。</p></div>
     </section>
   </section>
 </template>

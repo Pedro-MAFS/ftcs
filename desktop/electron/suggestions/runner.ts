@@ -11,21 +11,26 @@ import { checkSuggestionRead } from './files'
 export const suggestionSkill = 'generate-daily-suggestions'
 const saveTool = 'lead-store_daily_suggestions_save'
 const tools = ['skill', 'read', 'glob', 'grep', 'lead-store_task_begin', saveTool, 'lead-store_task_done']
-interface Run {
+interface Pending {
   attempt: SuggestionAttempt
+  release: () => void
+  result: Promise<SuggestionResult>
+  finish: (result: SuggestionResult) => void
+}
+interface Run extends Pending {
   client: OpencodeClient
   abort: AbortController
   request: Begin
   session?: string
-  release: () => void
-  result?: Promise<SuggestionResult>
 }
 
 export class DailySuggestionRunner {
+  private pending?: Pending
   private run?: Run
   constructor(
     private readonly getRoot: () => string,
     private readonly lifecycle: TaskLifecycle,
+    private readonly changed: () => void = () => {},
   ) {}
   get currentDay() {
     return this.run?.attempt.root === this.getRoot() ? this.run.attempt.day : undefined
@@ -40,50 +45,97 @@ export class DailySuggestionRunner {
   today() {
     const root = this.getRoot()
     const day = localDay()
-    if (this.run?.attempt.root === root && this.run.attempt.day === day) return this.run.attempt.current()
+    const own = [this.pending, this.run].find(owner => owner?.attempt.root === root && owner.attempt.day === day)
+    if (own) return own.attempt.current()
     return recoverList(root, day)
   }
 
-  generate(client: OpencodeClient | null, occupied: boolean): Promise<SuggestionResult> {
+  request(retry: boolean) {
     const root = this.getRoot()
     const day = localDay()
+    if (this.pending && (this.pending.attempt.day !== day || this.pending.attempt.root !== root))
+      this.finishPending('cancelled', '排队请求的日期或工作区已改变')
     const existing = this.today()
-    if (existing?.generation.state === 'ready') return Promise.resolve({ ok: true, list: existing })
-    if (this.run?.attempt.root === root && this.run.attempt.day === day && this.run.result)
-      return this.run.result
-    if (occupied || this.run)
-      return Promise.resolve({ ok: false, busy: true, message: '智能体正在运行其他任务' })
-    if (!client) return Promise.resolve({ ok: false, message: '智能体服务尚未就绪' })
+    if (existing && (!retry || !['cancelled', 'failed'].includes(existing.generation.state))) return existing
     const release = claimDay(root, day)
-    if (!release) return Promise.resolve({ ok: false, busy: true, message: '此工作区已有建议正在生成' })
-    let attempt: SuggestionAttempt
+    if (!release) return readList(root, day) ?? null
     try {
       const latest = readList(root, day)
-      if (latest?.generation.state === 'ready') {
+      // Another owner may have finished between our initial read and acquisition.
+      if (latest && (!retry || latest.generation.state === 'ready' ||
+          latest.generation.attempt_id !== existing?.generation.attempt_id)) {
         release()
-        return Promise.resolve({ ok: true, list: latest })
+        return latest
       }
-      attempt = new SuggestionAttempt(root, day)
+      const attempt = new SuggestionAttempt(root, day)
+      let finish!: Pending['finish']
+      const result = new Promise<SuggestionResult>(resolve => { finish = resolve })
+      this.pending = { attempt, release, result, finish }
+      this.changed()
+      return attempt.current()
     } catch (error) {
       release()
       throw error
     }
+  }
+
+  private finishPending(state: 'cancelled' | 'failed', message: string) {
+    const pending = this.pending
+    if (!pending) return
+    this.pending = undefined
+    try {
+      pending.attempt.finish(state, message)
+    } finally {
+      pending.release()
+      pending.finish({ ok: false, message })
+      this.changed()
+    }
+  }
+
+  advance(client: OpencodeClient | null, occupied: boolean, serviceError?: () => string | undefined) {
+    const pending = this.pending
+    if (!pending) return
+    if (pending.attempt.root !== this.getRoot() || pending.attempt.day !== localDay())
+      return this.finishPending('cancelled', '排队请求的日期或工作区已改变')
+    if (occupied || this.run) return
+    try {
+      const reason = serviceError?.()
+      if (reason) return this.finishPending('failed', reason)
+    } catch (error) {
+      return this.finishPending('failed', error instanceof Error ? error.message : '智能体配置读取失败')
+    }
+    if (!client) return
     const run: Run = {
-      release,
-      attempt,
+      ...pending,
       client,
       abort: new AbortController(),
       request: {
-        protocol_version: 1,
-        request_id: randomUUID(),
-        task_type: suggestionSkill,
-        scope: {},
-        parameters: {},
+        protocol_version: 1, request_id: randomUUID(), task_type: suggestionSkill,
+        scope: {}, parameters: {},
       },
     }
+    this.pending = undefined
     this.run = run
-    run.result = this.execute(run)
-    return run.result
+    void this.execute(run).then(run.finish, error =>
+      run.finish({ ok: false, message: error instanceof Error ? error.message : '建议生成失败' }))
+  }
+
+  generate(client: OpencodeClient | null, occupied: boolean, serviceError?: () => string | undefined): Promise<SuggestionResult> {
+    const list = this.request(true)
+    if (list?.generation.state === 'ready') return Promise.resolve({ ok: true, list })
+    const job = [this.pending, this.run].find(owner => owner && owner.attempt.id === list?.generation.attempt_id)
+    if (!job) return Promise.resolve({ ok: false, busy: true, message: '此工作区已有建议正在生成' })
+    this.advance(client, occupied, serviceError)
+    return job.result
+  }
+
+  async stop(reason: string) {
+    this.finishPending('cancelled', reason)
+    const active = this.run
+    if (active) {
+      await this.cancel(reason)
+      await active.result
+    }
   }
 
   private requireRun(session: string) {
@@ -137,7 +189,9 @@ export class DailySuggestionRunner {
     const guard = () => {
       if (!ctx.taskID || this.authorize(ctx, input) !== ctx.taskID) throw new Error('建议任务已结束')
     }
-    return run.attempt.submit(input, guard)
+    const receipt = await run.attempt.submit(input, guard)
+    this.changed()
+    return receipt
   }
 
   done(session: string, input: Done) {
@@ -244,6 +298,7 @@ export class DailySuggestionRunner {
     } finally {
       if (this.run === run) this.run = undefined
       run.release()
+      this.changed()
     }
   }
 }

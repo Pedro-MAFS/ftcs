@@ -229,3 +229,46 @@ test('a reply synchronized while generating invalidates its quoted target; cance
   )
   assert.deepEqual(attempt.current().items, [])
 })
+
+test('home, timer and retry share the queued day and retain terminal results', async t => {
+  const { root } = fixture(t)
+  const runner = new DailySuggestionRunner(() => root, new TaskLifecycle(() => {}))
+  const id = () => runner.today()?.generation.attempt_id
+  const initial = runner.request(false)!
+  const attempt = initial.generation.attempt_id
+  const wait = runner.generate(null, true)
+  assert.equal(runner.busy, false)
+  runner.advance(null, false)
+  assert.equal(runner.request(false)?.generation.state, 'queued')
+  assert.equal(id(), attempt)
+  const other = new DailySuggestionRunner(() => root, new TaskLifecycle(() => {}))
+  assert.equal(other.request(false)?.generation.attempt_id, attempt)
+  runner.advance(null, false, () => '智能体启动失败')
+  assert.deepEqual(await wait, { ok: false, message: '智能体启动失败' })
+  assert.equal(runner.request(false)?.generation.state, 'failed')
+  assert.equal(id(), attempt)
+  const retry = runner.request(true)
+  assert.notEqual(id(), attempt)
+  assert.equal(runner.request(true)?.generation.attempt_id, retry?.generation.attempt_id)
+  await runner.stop('退出 FTCS')
+  assert.equal(runner.request(false)?.generation.state, 'cancelled')
+})
+
+test('a waiting day expires at midnight and workspace changes release the original lock', async t => {
+  const { root } = fixture(t)
+  const second = fixture(t).root
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 29, 23, 59) })
+  let active = root
+  const runner = new DailySuggestionRunner(() => active, new TaskLifecycle(() => {}))
+  const first = runner.request(false)!
+  t.mock.timers.tick(120_000)
+  runner.advance(null, true)
+  assert.equal(readList(root, first.date)?.generation.state, 'cancelled')
+  const next = runner.request(false)!
+  assert.notEqual(first.date, next.date)
+  active = second
+  const switched = runner.request(false)!
+  assert.notEqual(switched.generation.attempt_id, next.generation.attempt_id)
+  assert.equal(readList(root, next.date)?.generation.state, 'cancelled')
+  await runner.stop('测试结束')
+})

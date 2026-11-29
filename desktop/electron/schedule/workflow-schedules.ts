@@ -48,6 +48,7 @@ function parseSchedule(raw: unknown): WorkflowSchedule | null {
     recurrence,
     weekday: recurrence === 'weekly' ? weekday : null,
     timeLocal,
+    lastDueAt: typeof r.lastDueAt === 'string' ? r.lastDueAt : null,
     lastRunAt: typeof r.lastRunAt === 'string' ? r.lastRunAt : null,
     createdAt,
     updatedAt,
@@ -112,6 +113,7 @@ export function saveWorkflowSchedule(
     recurrence,
     weekday: recurrence === 'weekly' ? weekday : null,
     timeLocal,
+    lastDueAt: existing?.lastDueAt ?? null,
     lastRunAt: existing?.lastRunAt ?? null,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
@@ -143,14 +145,16 @@ export function deleteWorkflowSchedule(
 
 export function markWorkflowScheduleRun(
   id: string,
-  atIso = new Date().toISOString(),
+  dueIso = new Date().toISOString(),
   workspaceRoot = getWorkspaceRoot(),
 ): { ok: true; schedule: WorkflowSchedule } | { ok: false; message: string } {
   const all = listWorkflowSchedules(workspaceRoot)
   const idx = all.findIndex((s) => s.id === id)
   if (idx < 0) return { ok: false, message: `定时任务不存在：${id}` }
+  const atIso = new Date().toISOString()
   const updated: WorkflowSchedule = {
     ...all[idx]!,
+    lastDueAt: dueIso,
     lastRunAt: atIso,
     updatedAt: atIso,
   }

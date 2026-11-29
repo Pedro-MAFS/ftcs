@@ -875,6 +875,8 @@ export function capDraftOutreachLeadIds(
 
 export interface AgentRunHooks {
   lifecycle?: boolean
+  onAvailabilityChange?: () => void
+  onSuggestionsChange?: () => void
   onDailyTask?: (record: TaskRecord) => void
   refreshPlaces?: () => Promise<void>
   reloadRuntime?: () => Promise<void>
@@ -989,12 +991,24 @@ export class AgentRunController {
     this.currentEmit?.({ type: 'task.changed', task: record })
   })
 
-  private readonly suggestions = new DailySuggestionRunner(getWorkspaceRoot, this.lifecycle)
+  private readonly suggestions = new DailySuggestionRunner(getWorkspaceRoot, this.lifecycle, () => this.hooks.onSuggestionsChange?.())
   getDailySuggestions() { return this.suggestions.today() ?? null }
 
-  generateDailySuggestions() {
-    return this.suggestions.generate(this.getClient(), this.isRunning() || this.dialogueActive)
+  isAgentOccupied() {
+    return this.isRunning() || this.dialogueActive || this.chatLaunching
   }
+
+  ensureDailySuggestions(retry = false) { return this.suggestions.request(retry) }
+
+  advanceDailySuggestions(workflowBusy: boolean, serviceError?: () => string | undefined) {
+    this.suggestions.advance(this.getClient(), workflowBusy || this.isAgentOccupied(), serviceError)
+  }
+
+  generateDailySuggestions(workflowBusy = false, serviceError?: () => string | undefined) {
+    return this.suggestions.generate(this.getClient(), workflowBusy || this.isAgentOccupied(), serviceError)
+  }
+
+  stopDailySuggestions(reason: string) { return this.suggestions.stop(reason) }
 
   guardSuggestionTool(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean) {
     if (!this.suggestions.owns(context.sessionID)) {
@@ -1029,6 +1043,8 @@ export class AgentRunController {
   disconnect() {
     void this.suggestions.cancel('任务服务已断开').catch(error => console.warn(error))
     this.dialogueToken++
+    this.dialogueActive = false
+    this.hooks.onAvailabilityChange?.()
     this.launchAbort?.abort()
     if (this.sessionId) this.lifecycle.interrupt(this.sessionId, 'interrupted', '任务服务已断开')
     this.abort?.abort()
@@ -1073,6 +1089,7 @@ export class AgentRunController {
       return { ok: false, message: error instanceof Error ? error.message : '创建会话失败，请重试' }
     } finally {
       this.creatingSession = false
+      this.hooks.onAvailabilityChange?.()
     }
   }
 
@@ -1140,6 +1157,7 @@ export class AgentRunController {
           })
       } finally {
         this.buttonRequest = undefined
+        this.hooks.onAvailabilityChange?.()
         this.buttonTaskId = undefined
         this.launchAbort = undefined
       }
@@ -1742,6 +1760,7 @@ export class AgentRunController {
   /** 聊天启动没创建成功时，别拆掉续聊仍在用的 abort。 */
   private finishTaskRun(): void {
     this.running = false
+    this.hooks.onAvailabilityChange?.()
     if (this.deferChatStart) {
       this.deferChatStart = false
       this.chatTaskAbort = null
@@ -2101,6 +2120,7 @@ export class AgentRunController {
           this.lifecycle.interrupt(this.sessionId, 'interrupted', '会话已结束')
         this.dialogueActive = false
         this.dialogueStopRequested = false
+        this.hooks.onAvailabilityChange?.()
         if (!this.running) this.abort = null
       }
     }

@@ -32,6 +32,7 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  powerMonitor,
   shell,
   type BrowserWindowConstructorOptions,
 } from 'electron'
@@ -141,6 +142,7 @@ import {
 } from './emails/emails-reader'
 import { approveEmailDraft, rejectEmailDraft, saveEmailDraftSlot } from './emails/emails-writer'
 import {
+  modelConfigurationCheck,
   runAgentPreflight,
   type AgentPreflightKind,
 } from './preflight/agent-preflight'
@@ -234,7 +236,15 @@ import {
   saveWorkflowSchedule,
 } from './schedule/workflow-schedules'
 import {
+  claimManualWorkflow,
   handleScheduleRunResult,
+  releaseManualWorkflow,
+  resetScheduleWorkspace,
+  scheduleRendererReady,
+  tickWorkflowScheduler,
+  wakeWorkflowScheduler,
+  workflowOccupied,
+  ownsWorkflow,
   startWorkflowScheduler,
   stopWorkflowScheduler,
 } from './schedule/workflow-scheduler'
@@ -395,7 +405,32 @@ const background = new BackgroundController({
 
 async function reloadOpenCodeRuntime(): Promise<void> {
   if (!runtime) runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
-  await runtime.restart()
+  await runtime.restart().finally(wakeWorkflowScheduler)
+}
+
+let switchingWorkspace = false
+
+function notifySuggestionChange() {
+  const win = mainWindow
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isCrashed())
+    win.webContents.send(IPC.DAILY_SUGGESTIONS_CHANGED)
+}
+
+function suggestionServiceError() {
+  const status = runtime?.getStatus()
+  if (status?.state === 'error') return status.error || '智能体服务启动失败'
+  if (status?.state === 'stopped') return '智能体服务已停止，启动后可重试'
+  if (status?.state === 'running') {
+    const model = modelConfigurationCheck(getSettingsSnapshot())
+    if (!model.ok) return model.detail
+  }
+}
+
+function checkDailySuggestions(request: boolean, workflowBusy: boolean) {
+  if (switchingWorkspace || isCleaningUp) return
+  const runner = getAgentRunner()
+  if (request) runner.ensureDailySuggestions()
+  runner.advanceDailySuggestions(workflowBusy, suggestionServiceError)
 }
 
 function getAgentRunner(): AgentRunController {
@@ -406,7 +441,12 @@ function getAgentRunner(): AgentRunController {
       refreshPlaces: () => runtime ? runtime.refreshPlacesMcp() : Promise.reject(new Error('服务未就绪')),
       siteTool: (name, root, stillActive, args) => siteAgentActions.execute(name, root, stillActive, args),
       lifecycle: true,
-      onDailyTask: task => emitAgentEvent(null, { type: 'task.changed', task }),
+      onAvailabilityChange: wakeWorkflowScheduler,
+      onSuggestionsChange: () => { notifySuggestionChange(); wakeWorkflowScheduler() },
+      onDailyTask: task => {
+        emitAgentEvent(null, { type: 'task.changed', task })
+        notifySuggestionChange()
+      },
     })
   }
   return agentRunner
@@ -514,6 +554,13 @@ function getWindowOptions(): BrowserWindowConstructorOptions {
 async function createWindow(): Promise<void> {
   mainWindow = allowCreatedWebContentsDuring(() => new BrowserWindow(getWindowOptions()))
   const win = mainWindow
+  win.webContents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => {
+    if (win === mainWindow && mainFrame && !inPlace) scheduleRendererReady(false)
+  })
+  win.webContents.on('render-process-gone', () => { if (win === mainWindow) scheduleRendererReady(false) })
+  win.once('closed', () => { if (win === mainWindow) scheduleRendererReady(false) })
+  win.on('show', notifySuggestionChange)
+  win.on('restore', notifySuggestionChange)
   win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     const levels = ['debug', 'info', 'warn', 'error']
     desktopLog.write('renderer', levels[level] ?? 'log', `${message} (${sourceId}:${line})`)
@@ -1135,7 +1182,7 @@ function registerIpcHandlers(): void {
     const result = await authLogout()
     const release = releasePlacesDiscoverRun()
     if (release.reload && runtime) {
-      await runtime.restart()
+      await runtime.restart().finally(wakeWorkflowScheduler)
     }
     broadcastAuthChanged()
     return result
@@ -1181,7 +1228,7 @@ function registerIpcHandlers(): void {
     if (!runtime) {
       runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
     }
-    await runtime.start()
+    await runtime.start().finally(wakeWorkflowScheduler)
     return {
       ok: runtime.getStatus().state === 'running',
       message:
@@ -1216,7 +1263,7 @@ function registerIpcHandlers(): void {
     if (getAgentRunner().isRunning()) {
       await getAgentRunner().abortCurrent()
     }
-    await runtime.restart()
+    await runtime.restart().finally(wakeWorkflowScheduler)
     return buildAppStatus()
   })
   ipcMain.handle(IPC.OPENCODE_GET_LOGS, () => runtime?.getLogs() ?? [])
@@ -1395,6 +1442,11 @@ function registerIpcHandlers(): void {
         body: String(input?.body ?? ''),
       }),
   )
+  ipcMain.on(IPC.SCHEDULE_RENDERER_READY, (event, ready) => {
+    if (event.sender === mainWindow?.webContents) scheduleRendererReady(ready === true)
+  })
+  ipcMain.handle(IPC.WORKFLOW_CLAIM, () => claimManualWorkflow())
+  ipcMain.handle(IPC.WORKFLOW_RELEASE, (_event, id: string) => releaseManualWorkflow(id))
   ipcMain.handle(IPC.SCHEDULE_LIST, () => ({
     ok: true as const,
     schedules: listWorkflowSchedules(),
@@ -1409,12 +1461,12 @@ function registerIpcHandlers(): void {
     IPC.SCHEDULE_MARK_RUN,
     (
       _event,
-      input: { scheduleId?: string; skipped?: boolean; ok?: boolean },
+      input: { scheduleId?: string; executionId?: string; skipped?: boolean; ok?: boolean },
     ) => {
       handleScheduleRunResult({
         scheduleId: String(input?.scheduleId || ''),
         skipped: Boolean(input?.skipped),
-        ok: Boolean(input?.ok),
+        executionId: input?.executionId,
       })
       return { ok: true as const }
     },
@@ -1426,7 +1478,7 @@ function registerIpcHandlers(): void {
     if (!runtime) {
       runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
     }
-    await runtime.restart()
+    await runtime.restart().finally(wakeWorkflowScheduler)
     return {
       ...result,
       status: await buildAppStatus(),
@@ -1442,7 +1494,7 @@ function registerIpcHandlers(): void {
         if (!runtime) {
           runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
         }
-        await runtime.restart()
+        await runtime.restart().finally(wakeWorkflowScheduler)
       }
       return {
         ...result,
@@ -1493,25 +1545,34 @@ function registerIpcHandlers(): void {
 
     await flushMailDrafts()
     const init = initializeWorkspace(dir, { forceManaged: true })
-    siteSource.close()
-    chatReferences.clear()
-    writeUserPrefs({ workspaceRoot: dir })
-    process.env.FTCS_WORKSPACE = dir
-    mailbox.start()
+    switchingWorkspace = true
+    try {
+      await getAgentRunner().stopDailySuggestions('切换工作区，建议生成已取消')
+      resetScheduleWorkspace()
+      siteSource.close()
+      chatReferences.clear()
+      writeUserPrefs({ workspaceRoot: dir })
+      process.env.FTCS_WORKSPACE = dir
+      mailbox.start()
 
-    // 新工作区通常需安装/构建 MCP 依赖
-    await ensureMcpServersReady(dir)
+      // 新工作区通常需安装/构建 MCP 依赖
+      await ensureMcpServersReady(dir)
 
-    if (!runtime) {
-      runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
-    }
-    await runtime.restart()
-    return {
-      path: dir,
-      restarted: true,
-      init,
-      settings: getSettingsSnapshot(),
-      status: await buildAppStatus(),
+      if (!runtime) {
+        runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
+      }
+      await runtime.restart().finally(wakeWorkflowScheduler)
+      return {
+        path: dir,
+        restarted: true,
+        init,
+        settings: getSettingsSnapshot(),
+        status: await buildAppStatus(),
+      }
+    } finally {
+      switchingWorkspace = false
+      notifySuggestionChange()
+      wakeWorkflowScheduler()
     }
   })
 
@@ -2283,7 +2344,7 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle(IPC.TASK_SNAPSHOT, () => getTaskJournal().snapshot())
-  ipcMain.handle(IPC.WORKFLOW_LAUNCH_STEP, async (event, node: string, productId: string, origin: 'workflow' | 'schedule') => {
+  ipcMain.handle(IPC.WORKFLOW_LAUNCH_STEP, async (event, node: string, productId: string, origin: 'workflow' | 'schedule', executionId?: string) => {
     const skills: Record<string, TaskSkill> = {
       'discover-r1': 'discover-leads', 'discover-r2': 'discover-leads-r2', 'discover-r3': 'discover-leads-r3',
       'expand-keywords': 'expand-keywords', 'score-and-dedupe': 'score-and-dedupe',
@@ -2292,6 +2353,7 @@ function registerIpcHandlers(): void {
     if (!Object.hasOwn(skills, node) || !['schedule', 'workflow'].includes(origin)) throw new Error('未知编排步骤')
     const runner = getAgentRunner()
     await runner.waitForFinishedButton()
+    if (executionId && !ownsWorkflow(executionId)) throw new Error('该工作区的方案执行已结束')
     const parameters = node === 'draft-outreach-email' ? { mode: 'batch' as const } :
       node === 'enrich-lead-contacts' ? { verify_emails: getSettingsSnapshot().hunterVerifyEmails } : {}
     return runner.launchButton(skills[node], { product_id: productId }, parameters, payload => emitAgentEvent(event.sender, payload), origin)
@@ -2299,9 +2361,24 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.AGENT_CREATE_SESSION, (event) =>
     getAgentRunner().createChatSession(payload => emitAgentEvent(event.sender, payload)),
   )
+  function requestFromHome(retry: boolean) {
+    if (switchingWorkspace || isCleaningUp) return null
+    const runner = getAgentRunner()
+    if (mainWindow?.isVisible() && !mainWindow.isMinimized()) {
+      runner.ensureDailySuggestions(retry)
+      tickWorkflowScheduler()
+    }
+    return runner.getDailySuggestions()
+  }
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_ENSURE, () => requestFromHome(false))
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_RETRY, () => requestFromHome(true))
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_GET, () => getAgentRunner().getDailySuggestions())
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_GENERATE, async () => {
-    try { return await getAgentRunner().generateDailySuggestions() }
+    try {
+      if (switchingWorkspace || isCleaningUp) throw new Error('工作区正在关闭')
+      tickWorkflowScheduler()
+      return await getAgentRunner().generateDailySuggestions(workflowOccupied(), suggestionServiceError)
+    }
     catch (error) { return { ok: false, message: error instanceof Error ? error.message : '建议生成失败' } }
   })
   ipcMain.handle(IPC.AGENT_CURRENT_SESSION, () => getAgentRunner().currentChatSessionId())
@@ -2423,9 +2500,13 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error('[builtin-browser] ensure failed', err)
   }
-  void bootstrapOpenCode()
+  void bootstrapOpenCode().finally(wakeWorkflowScheduler)
 
+  powerMonitor.on('resume', wakeWorkflowScheduler)
   startWorkflowScheduler({
+    agentBusy: () => switchingWorkspace || isCleaningUp || !runtime ||
+      ['idle', 'starting'].includes(runtime.getStatus().state) || getAgentRunner().isAgentOccupied(),
+    checkSuggestions: checkDailySuggestions,
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
   })
 
@@ -2472,9 +2553,11 @@ app.on('before-quit', (event) => {
     isQuitting = true
     mailbox.stop()
     noteBuiltinBrowserQuitting()
+    powerMonitor.off('resume', wakeWorkflowScheduler)
     stopWorkflowScheduler()
     destroyAppTray()
     try {
+      await agentRunner?.stopDailySuggestions('退出 FTCS，建议生成已取消')
       siteSource.close()
       await sitePublish.shutdown()
       await siteRuntime.shutdown()
