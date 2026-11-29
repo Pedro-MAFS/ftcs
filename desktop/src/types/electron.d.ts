@@ -1,10 +1,11 @@
+import type { DailyItemRef, DailyHomeList, DailyDestination, FeedbackChoice } from '../../shared/daily-suggestions'
 import type { BackgroundUpdate, CloseChoice, StartupPreferences } from '../../shared/background-preferences'
 interface CloudflareState { connected: boolean; checkFailed?: boolean; authorized?: boolean; pending?: boolean; accountId?: string; accountName?: string; accounts?: Array<{ id: string; name: string }>; message?: string }
 interface SiteSnapshot { status: 'not_created' | 'empty' | 'existing' | 'ready' | 'missing' | 'invalid' | 'error'; workspaceRoot: string; projectPath: string; message: string; dependencies: 'missing' | 'unknown' }
 interface SiteRun { id: string; state: 'idle' | 'starting' | 'running' | 'address_pending' | 'stopping' | 'succeeded' | 'failed' | 'cancelled'; message: string; log: string; url?: string; startedAt?: string; finishedAt?: string; node?: string; output?: string; sourceHash?: string }
 interface SiteRuntimeSnapshot { workspaceRoot: string; sequence: number; outputDir: string | null; dependencies: 'missing' | 'unknown' | 'not_required'; install: SiteRun; preview: SiteRun; build: SiteRun }
 interface SiteSourceSnapshot { workspaceRoot: string; sequence: number; state: 'not_ready' | 'unpublished' | 'clean' | 'changed' | 'unknown'; hash?: string; message: string; watching: boolean }
-interface SiteRelease { version: 1; createdRepositories: string[]; target?: { id: number; owner: string; name: string; fullName: string; branch: string; private: boolean }; commitSha?: string; snapshotHash?: string; pending?: { target: { id: number; fullName: string; branch: string }; base: string }; pendingPages?: { accountId: string; project: string; commitSha: string }; pendingDeployment?: { accountId: string; project: string; commitSha: string; deploymentId?: string; requestedAt: string }; buildNotice?: string; cloudflare?: { accountId: string; project: string }; history?: Array<{ target: { fullName: string; branch: string }; commitSha: string; at: string }>; lastOnline?: { commitSha: string; project: string; url: string; confirmedAt: string } }
+interface SiteRelease { version: 1; createdRepositories: string[]; target?: { id: number; owner: string; name: string; fullName: string; branch: string; private: boolean }; commitSha?: string; snapshotHash?: string; pending?: { target: { id: number; fullName: string; branch: string }; base: string }; pendingPages?: { accountId: string; project: string; commitSha: string }; pendingDeployment?: { accountId: string; project: string; commitSha: string; deploymentId?: string; requestedAt: string }; buildNotice?: string; cloudflare?: { accountId: string; project: string }; history?: Array<{ target: { id: number; fullName: string; branch: string }; commitSha: string; at: string }>; lastOnline?: { commitSha: string; project: string; url: string; confirmedAt: string } }
 interface SitePublishPreview { id: string; target: { fullName: string; branch: string; private: boolean }; head: string; hash: string; files: Array<{ path: string; size: number; change: '新增' | '修改' | '未变化' }>; deleted: string[]; log: string; noChanges: boolean }
 interface PagesProject { name: string; subdomain: string; owner: string; repo: string; repoId: string; branch: string; buildCommand: string; output: string; rootDir: string; autoDeploy: boolean | null; type: string }
 interface PagesStatus { state: 'waiting' | 'building' | 'success' | 'failed' | 'skipped' | 'unknown'; message: string; deploymentId?: string; deploymentUrl?: string; productionUrl?: string; productionCurrent?: boolean }
@@ -658,6 +659,7 @@ export interface GetEmailDraftSlotInput {
 }
 
 export interface EmailDraftSlotDetailDto {
+  draftId?: string
   version?: string
   selectedTo?: string
   outreach?: import('../../electron/mailbox/outreach-types').OutreachBinding
@@ -1198,10 +1200,12 @@ declare global {
       createAgentSession: () => Promise<{ ok: boolean; message: string }>
       claimManualWorkflow: () => Promise<string>
       releaseManualWorkflow: (id: string) => Promise<void>
-      ensureDailySuggestions: () => Promise<import('../../shared/daily-suggestions').DailyList | null>
-      retryDailySuggestions: () => Promise<import('../../shared/daily-suggestions').DailyList | null>
+      ensureDailySuggestions: () => Promise<DailyHomeList | null>
+      retryDailySuggestions: () => Promise<DailyHomeList | null>
       onDailySuggestionsChanged: (handler: () => void) => () => void
-      getDailySuggestions: () => Promise<import('../../shared/daily-suggestions').DailyList | null>
+      resolveDailySuggestionTarget: (ref: DailyItemRef) => Promise<DailyDestination>
+      setDailySuggestionFeedback: (ref: DailyItemRef, choice: FeedbackChoice) => Promise<{ list: DailyHomeList; conflict: boolean }>
+      getDailySuggestions: () => Promise<DailyHomeList | null>
       generateDailySuggestions: () => Promise<import('../../shared/daily-suggestions').SuggestionResult>
       currentAgentSession: () => Promise<string | null>
       pickAgentReferences: () => Promise<ChatReferenceView[]>

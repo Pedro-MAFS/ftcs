@@ -9,7 +9,7 @@ import {
   suggestionItem,
 } from '../../../workspace/mcp-servers/lead-store/src/daily-suggestions'
 
-import type { DailyList } from '../../shared/daily-suggestions'
+import { localDay, type DailyList, type DailyItemRef, type FeedbackChoice } from '../../shared/daily-suggestions'
 
 function filename(root: string, day: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error('清单日期无效')
@@ -81,6 +81,41 @@ export function claimDay(root: string, day: string): (() => void) | undefined {
     release()
     throw error
   }
+}
+
+export function readDailyItem(root: string, ref: DailyItemRef) {
+  if (ref.date !== localDay()) throw new Error('日期已改变，请刷新今日工作')
+  const list = readList(root, ref.date)
+  if (list?.generation.state !== 'ready' || list.generation.attempt_id !== ref.attemptId)
+    throw new Error('今日清单已更新，请刷新')
+  const item = list.items.find(row => row.id === ref.itemId)
+  if (!item) throw new Error('建议已不存在，请刷新')
+  return { list, item }
+}
+
+export async function saveFeedback(root: string, ref: DailyItemRef, choice: FeedbackChoice, guard: () => void) {
+  if (!choice || (choice.state !== 'done' && choice.state !== 'not_applicable'))
+    throw new Error('无效的建议反馈')
+  const reason = choice.state === 'not_applicable' ? choice.reason?.trim() || undefined : undefined
+  for (let attempt = 0; attempt < 6; attempt++) {
+    guard()
+    if (ref.date !== localDay()) throw new Error('日期已改变，请刷新今日工作')
+    const release = claimDay(root, ref.date)
+    if (release) {
+      try {
+        const { list, item } = readDailyItem(root, ref)
+        if (item.feedback.state !== 'pending') {
+          const conflict = item.feedback.state !== choice.state || item.feedback.reason !== reason
+          return { list, conflict }
+        }
+        item.feedback = { state: choice.state, updated_at: new Date().toISOString(), ...(reason && { reason }) }
+        save(filename(root, ref.date), list)
+        return { list, conflict: false }
+      } finally { release() }
+    }
+    await new Promise(resolve => setTimeout(resolve, 25 + Math.random() * 25))
+  }
+  throw new Error('今日清单正在保存，请稍后重试')
 }
 
 export function recoverList(root: string, day: string) {

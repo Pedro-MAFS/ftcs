@@ -190,6 +190,8 @@ export class DailySuggestionRunner {
       if (!ctx.taskID || this.authorize(ctx, input) !== ctx.taskID) throw new Error('建议任务已结束')
     }
     const receipt = await run.attempt.submit(input, guard)
+    // A ready list can now receive user feedback, even while the session is closing.
+    run.release()
     this.changed()
     return receipt
   }

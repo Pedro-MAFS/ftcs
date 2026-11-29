@@ -23,7 +23,9 @@ import { openSitePreviewTab } from './browser-runtime/builtin-browser-window'
 import { clearVerifiedPreviewTargets } from './browser-runtime/cdp-filter'
 import { markExplorationRunFailed } from './exploration/exploration-writer'
 import { TaskJournal } from './tasks/journal'
-import { readList as readDailyList } from './suggestions/store'
+import { readList as readDailyList, readDailyItem, saveFeedback } from './suggestions/store'
+import { resolveDestination } from './suggestions/validation'
+import type { DailyItemRef, FeedbackChoice, DailyList } from '../shared/daily-suggestions'
 import type { TaskSkill } from './tasks/lifecycle'
 import { recipientKeyFromEmail as slotKeyForEmail } from './emails/emails-reader'
 import {
@@ -409,6 +411,7 @@ async function reloadOpenCodeRuntime(): Promise<void> {
 }
 
 let switchingWorkspace = false
+let workspaceGeneration = 0
 
 function notifySuggestionChange() {
   const win = mainWindow
@@ -875,24 +878,24 @@ function registerIpcHandlers(): void {
     await shell.openExternal(parsed.toString())
     return { ok: true, message: '已打开浏览器' }
   })
-  const checkMailboxSender = (e: Electron.IpcMainInvokeEvent) => {
+  const checkWorkspaceSender = (e: Electron.IpcMainInvokeEvent) => {
     if (!mainWindow || e.sender !== mainWindow.webContents || e.senderFrame !== e.sender.mainFrame)
-      throw new Error('邮箱仅允许从工作区窗口访问。')
+      throw new Error('仅允许从工作区窗口访问。')
   }
   ipcMain.handle(IPC.MAILBOX_REVIEW_SEND, (event, ctx, account, input) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.sendReview(ctx, account, input, approveForDelivery)
   })
   ipcMain.handle(IPC.MAILBOX_REVIEW_RESULT, (event, ctx, account, slot, request) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.reviewResult(ctx, account, slot, request)
   })
   ipcMain.handle(IPC.MAILBOX_TEMP_DRAFTS, (event, ctx, account) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.temporaryDrafts(ctx, account)
   })
   ipcMain.handle(IPC.MAILBOX_COMPOSER, (event, ctx, account, email, action) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     const parent = mainWindow!
     return mailbox.composer(ctx, account, email, action, async () => {
       const result = await dialog.showOpenDialog(parent, {
@@ -903,7 +906,7 @@ function registerIpcHandlers(): void {
     })
   })
   ipcMain.handle(IPC.MAILBOX_ATTACHMENT, async (event, ctx, account, message, ordinal, action) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     const parent = mainWindow!
     const { file, current } = await mailbox.attachment(ctx, account, message, ordinal)
     if (action === 'open') {
@@ -920,17 +923,17 @@ function registerIpcHandlers(): void {
     return 'saved'
   })
   ipcMain.handle(IPC.MAILBOX_MARK_READ, (event, ctx, account, contact, ids) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.markRead(ctx, account, contact, ids)
   })
   ipcMain.handle(IPC.MAILBOX_UNREAD_COUNT, event => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.unreadCount()
   })
-  ipcMain.handle(IPC.MAILBOX_CONVERSATIONS, (event,ctx,account) => { checkMailboxSender(event); return mailbox.conversations(ctx,account) })
-  ipcMain.handle(IPC.MAILBOX_TIMELINE, (event,ctx,account,contact,before,aroundId) => { checkMailboxSender(event); return mailbox.timeline(ctx,account,contact,before,aroundId) })
-  ipcMain.handle(IPC.MAILBOX_GET, event => { checkMailboxSender(event); return mailbox.snapshot() })
-  ipcMain.handle(IPC.MAILBOX_ACTION, (event, ctx, action) => { checkMailboxSender(event); return mailbox.act(ctx, action) })
+  ipcMain.handle(IPC.MAILBOX_CONVERSATIONS, (event,ctx,account) => { checkWorkspaceSender(event); return mailbox.conversations(ctx,account) })
+  ipcMain.handle(IPC.MAILBOX_TIMELINE, (event,ctx,account,contact,before,aroundId) => { checkWorkspaceSender(event); return mailbox.timeline(ctx,account,contact,before,aroundId) })
+  ipcMain.handle(IPC.MAILBOX_GET, event => { checkWorkspaceSender(event); return mailbox.snapshot() })
+  ipcMain.handle(IPC.MAILBOX_ACTION, (event, ctx, action) => { checkWorkspaceSender(event); return mailbox.act(ctx, action) })
   ipcMain.handle(IPC.SITE_GET, () => getSiteSnapshot(getWorkspaceRoot()))
   const currentSiteWorkspace = (expected: unknown): string => {
     const root = path.resolve(getWorkspaceRoot())
@@ -1546,6 +1549,8 @@ function registerIpcHandlers(): void {
     await flushMailDrafts()
     const init = initializeWorkspace(dir, { forceManaged: true })
     switchingWorkspace = true
+    workspaceGeneration++
+    notifySuggestionChange()
     try {
       await getAgentRunner().stopDailySuggestions('切换工作区，建议生成已取消')
       resetScheduleWorkspace()
@@ -2361,6 +2366,14 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.AGENT_CREATE_SESSION, (event) =>
     getAgentRunner().createChatSession(payload => emitAgentEvent(event.sender, payload)),
   )
+  const homeList = (list: DailyList | null) => list && ({
+    ...list, workspaceContext: { root: getWorkspaceRoot(), generation: workspaceGeneration },
+  })
+  function checkDailyContext(ref: DailyItemRef) {
+    if (switchingWorkspace || isCleaningUp || ref?.workspaceContext?.root !== getWorkspaceRoot() ||
+        ref.workspaceContext.generation !== workspaceGeneration)
+      throw new Error('工作区已改变，请刷新今日工作')
+  }
   function requestFromHome(retry: boolean) {
     if (switchingWorkspace || isCleaningUp) return null
     const runner = getAgentRunner()
@@ -2368,11 +2381,32 @@ function registerIpcHandlers(): void {
       runner.ensureDailySuggestions(retry)
       tickWorkflowScheduler()
     }
-    return runner.getDailySuggestions()
+    return homeList(runner.getDailySuggestions())
   }
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_ENSURE, () => requestFromHome(false))
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_RETRY, () => requestFromHome(true))
-  ipcMain.handle(IPC.DAILY_SUGGESTIONS_GET, () => getAgentRunner().getDailySuggestions())
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_GET, () => switchingWorkspace ? null : homeList(getAgentRunner().getDailySuggestions()))
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_RESOLVE, async (event, ref: DailyItemRef) => {
+    checkWorkspaceSender(event)
+    checkDailyContext(ref)
+    const root = getWorkspaceRoot()
+    const pendingItem = () => {
+      const { item } = readDailyItem(root, ref)
+      if (item.feedback.state !== 'pending') throw new Error('该建议已处理')
+      return item
+    }
+    const target = await resolveDestination(root, pendingItem())
+    checkDailyContext(ref)
+    pendingItem()
+    return target
+  })
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_FEEDBACK, async (event, ref: DailyItemRef, choice: FeedbackChoice) => {
+    checkWorkspaceSender(event)
+    checkDailyContext(ref)
+    const result = await saveFeedback(getWorkspaceRoot(), ref, choice, () => checkDailyContext(ref))
+    notifySuggestionChange()
+    return { ...result, list: { ...result.list, workspaceContext: ref.workspaceContext } }
+  })
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_GENERATE, async () => {
     try {
       if (switchingWorkspace || isCleaningUp) throw new Error('工作区正在关闭')

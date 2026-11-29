@@ -13,7 +13,7 @@ import { reviewDeliveryState } from '../../../workspace/mcp-servers/lead-store/s
 import { readRelease } from '../site/site-publish'
 import type { MessageRow } from '../mailbox/conversations'
 import { activeMailAccount, workspacePath } from './files'
-import type { DailyList } from '../../shared/daily-suggestions'
+import type { DailyDestination, DailyList } from '../../shared/daily-suggestions'
 
 export const suggestionsOutcomeValid = (outcome: string, count: number) =>
   outcome === 'has_items' ? count > 0 : ['nothing_due', 'insufficient_data'].includes(outcome) && count === 0
@@ -46,7 +46,7 @@ function refs(item: SuggestionInput) {
 }
 
 type MailRef = Extract<SuggestionReference, { kind: 'mail_message' }>
-async function findMessages(root: string, wanted: MailRef[], through: string) {
+async function findMessages(root: string, wanted: MailRef[], through?: string) {
   const rows = new Map<string, MessageRow>()
   const recentReplies = new Set<string>()
   if (!wanted.length) return { rows, recentReplies }
@@ -69,7 +69,7 @@ async function findMessages(root: string, wanted: MailRef[], through: string) {
         if (!line.trim()) continue
         const row: MessageRow = JSON.parse(line)
         if (ids.has(row.message_id)) shard.set(row.message_id, row)
-        if (row.direction === 'outgoing' && row.ingested_at > through) {
+        if (through && row.direction === 'outgoing' && row.ingested_at > through) {
           if (row.quoted_message_id) recentReplies.add(row.quoted_message_id)
           for (const id of [row.in_reply_to ?? []].flat()) recentReplies.add(id)
         }
@@ -160,7 +160,7 @@ function verify(
         ? buildMigratedDraft(raw, ref.recipient_key === 'company' ? 'company' : 'person')
         : raw
       if (draft.id !== ref.draft_id || draft.product_id !== ref.product_id || draft.lead_id !== ref.lead_id)
-        throw new Error('草稿槽或归属不匹配')
+        throw new Error('原草稿已删除、被替换或不属于该线索')
       if (action === 'review_outreach_draft') {
         if (draft.status !== 'pending_review') throw new Error('该草稿已处理')
         if (draft.outreach) {
@@ -182,10 +182,12 @@ function verify(
     case 'site_commit': {
       workspacePath(root, '.ftcs/site-release.json')
       const release = readRelease(root)
-      if (!release.target) throw new Error('未找到站点发布目标')
-      if (ref.kind === 'website') return
-      const matches = (entry?: { target: { id: number; branch: string }; commitSha: string }) =>
-        entry?.target.id === ref.repo_id &&
+      if (ref.kind === 'website') {
+        if (!release.target) throw new Error('未找到站点发布目标')
+        return
+      }
+      const matches = (entry?: { target?: { id: number; branch: string }; commitSha: string }) =>
+        entry?.target?.id === ref.repo_id &&
         entry.target.branch === ref.branch &&
         entry.commitSha === ref.commit_sha
       if (
@@ -201,6 +203,28 @@ function verify(
         throw new Error('该提交已上线或已被更新的版本取代')
     }
   }
+}
+
+export async function resolveDestination(root: string, item: SuggestionInput): Promise<DailyDestination> {
+  if (targetKinds[item.action] !== item.target.kind) throw new Error('建议目标与动作不匹配')
+  const target = item.target.kind === 'website'
+    ? refs(item).find(ref => ref.kind === 'site_commit')
+    : item.target
+  if (!target) throw new Error('缺少对应的站点发布记录')
+  try {
+    const mail = await findMessages(root, target.kind === 'mail_message' ? [target] : [])
+    verify(root, target, mail)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      const messages = {
+        mail_message: '原邮件已不存在', outreach_draft: '原产品、线索或草稿已不存在',
+        explore: '原产品已不存在', lead: '原产品或线索已不存在', site_commit: '原发布记录已不存在',
+      }
+      throw new Error(messages[target.kind])
+    }
+    throw error
+  }
+  return target
 }
 
 export async function validateSuggestions(

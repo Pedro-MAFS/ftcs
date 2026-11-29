@@ -261,7 +261,7 @@ function visibleAnchor() {
       return { row: row.dataset.message, offset: row.getBoundingClientRect().top - top }
   }
 }
-async function load(mode: 'open' | 'older' | 'update' | 'original', aroundId?: string) {
+async function load(mode: 'open' | 'older' | 'update' | 'original', aroundId?: string, exact = false) {
   const contact = selected.value
   if (!contact) return
   const request = ++pageRequest
@@ -303,7 +303,9 @@ async function load(mode: 'open' | 'older' | 'update' | 'original', aroundId?: s
     before.value = more
     await nextTick()
     if (request !== pageRequest) return
-    if (mode === 'original' && aroundId) focusOriginal(aroundId)
+    if (mode === 'original' && aroundId) {
+      if (!focusOriginal(aroundId) && exact) readError.value = '原邮件已不存在'
+    }
     else if (follow) bottom()
     else if (anchor && el) {
       const row = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(
@@ -313,14 +315,14 @@ async function load(mode: 'open' | 'older' | 'update' | 'original', aroundId?: s
         el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset
     }
   } catch (e) {
-    if (request === pageRequest && mode === 'original' && String(e).includes('找不到原邮件')) {
+    if (!exact && request === pageRequest && mode === 'original' && String(e).includes('找不到原邮件')) {
       void load('open')
     } else if (request === pageRequest) readError.value = String(e)
   } finally {
     if (request === pageRequest) reading.value = false
   }
 }
-function select(id: string, aroundId?: string) {
+function select(id: string, aroundId?: string, exact = false) {
   expandedBodies.value.clear()
   followingLatest.value = !aroundId
   originalPage.value = false
@@ -334,7 +336,7 @@ function select(id: string, aroundId?: string) {
   newMail.value = false
   readError.value = ''
   reading.value = false
-  if (id) void load(aroundId ? 'original' : 'open', aroundId)
+  if (id) void load(aroundId ? 'original' : 'open', aroundId, exact)
 }
 function openAddress() {
   const email = address.value.trim()
@@ -357,7 +359,10 @@ async function refresh() {
     if (temporary.value) {
       const matched = rows.find((r) => key(r.email) === key(temporary.value))
       if (matched) select(matched.id)
-    } else if (!current.value) select(rows[0]?.id ?? '')
+    } else if (!current.value) {
+      // A requested message is selected by the navigation watcher once contacts load.
+      if (!pendingMailTarget.value?.suggestion) select(rows[0]?.id ?? '')
+    }
     else if (originalPage.value && highlighted.value && current.value.revision !== previous?.revision)
       void load('update', highlighted.value)
     else if (!originalPage.value && (current.value.unread !== previous?.unread || current.value.count !== previous?.count || current.value.lastId !== previous?.lastId || current.value.revision !== previous?.revision))
@@ -369,6 +374,7 @@ async function refresh() {
   }
 }
 const pageActive = ref(true)
+let refreshedForTarget: typeof pendingMailTarget.value
 onActivated(() => {
   pageActive.value = true
 })
@@ -400,14 +406,26 @@ watch(
       editor.value?.busy
     )
       return
-    if (!contacts.value.some((c) => c.id === target.contact)) return
+    if (!contacts.value.some((c) => c.id === target.contact)) {
+      if (target.suggestion) {
+        if (refreshedForTarget !== target) {
+          refreshedForTarget = target
+          listing.value = true
+          await refresh()
+          return
+        }
+        pendingMailTarget.value = undefined
+        showToast(listError.value || '原邮件的联系人已不存在', { tone: 'error' })
+      }
+      return
+    }
     await leaveEditor(() => {
       if (!pageActive.value || pendingMailTarget.value !== target) return
       pendingMailTarget.value = undefined
       emit('navigate')
       editor.value?.collapse()
       contactSearch.value = ''
-      select(target.contact, target.message)
+      select(target.contact, target.message, target.suggestion)
     })
   },
   { flush: 'post' },

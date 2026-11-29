@@ -21,9 +21,25 @@ async function componentBundle() {
       resolveId(id) { if (id === entry) return entry },
       load(id) {
         if (id === entry) return `
-          import { createApp } from 'vue'
+          import { createApp, h, KeepAlive } from 'vue'
+          import { createMemoryHistory, createRouter, routerKey, RouterView } from 'vue-router'
           import Home from './src/components/workflow/HomeDailySuggestions.vue'
-          export function mount() { createApp(Home).mount('#root') }
+          import Review from './src/views/EmailView.vue'
+          export async function mountReviewFlow() {
+            const router = createRouter({ history: createMemoryHistory(), routes: [
+              { path: '/', name: 'home', component: Home },
+              { path: '/review', name: 'email', component: Review },
+            ] })
+            await router.push('/')
+            window.navigate = name => router.push({ name })
+            createApp({ render: () => h(RouterView, {}, {
+              default: ({ Component }) => h(KeepAlive, {}, () => Component)
+            }) }).use(router).mount('#root')
+          }
+          export function mount() {
+            window.opened = []
+            createApp(Home).provide(routerKey, { push: target => { window.opened.push(target); return Promise.resolve() } }).mount('#root')
+          }
         `
       },
     }],
@@ -47,6 +63,7 @@ async function exercise() {
     return { id, title: '跟进 ' + id, basis: '业务依据 ' + id, target: { kind }, feedback: { state, reason } }
   }
   const list = {
+    workspaceContext: { root: '/workspace', generation: 1 },
     date: day, generation: { attempt_id: 'A', state: 'ready', outcome: 'has_items' },
     items: [
       item('公司A', 'pending', 'mail_message'), item('公司B', 'done', 'website'),
@@ -63,6 +80,19 @@ async function exercise() {
     ensureDailySuggestions: read,
     getDailySuggestions() { reads++; return read() },
     retryDailySuggestions() { retries++; return read() },
+    resolveDailySuggestionTarget: async ref => {
+      if (ref.workspaceContext.root !== '/workspace' || ref.attemptId !== snapshot.generation.attempt_id || ref.date !== day)
+        throw new Error('清单已更新')
+      const item = snapshot.items.find(i => i.id === ref.itemId)
+      if (item.id === '公司A') throw new Error('当前托管邮箱已改变')
+      return { kind: 'outreach_draft', product_id: 'B', lead_id: 'buyer', recipient_key: 'owner', draft_id: 'D' }
+    },
+    setDailySuggestionFeedback: async (ref, choice) => {
+      if (choice.reason === '重试') throw new Error('暂时无法保存')
+      const item = snapshot.items.find(i => i.id === ref.itemId)
+      item.feedback = choice
+      return { list: structuredClone(snapshot), conflict: false }
+    },
   }
   document.body.innerHTML = '<main class="home-view" style="width:720px"><div id="root"></div></main>'
   DailyHome.mount()
@@ -124,12 +154,88 @@ async function exercise() {
     check(row.querySelector('.daily-row__page').getBoundingClientRect().top >= title.bottom, 'narrow page label')
     check(getComputedStyle(document.querySelector('section')).color !== getComputedStyle(document.querySelector('section')).backgroundColor, 'theme contrast')
   }
+  snapshot = structuredClone(list)
+  const action = (row, name) => [...document.querySelector('.daily-rows').children[row].querySelectorAll('button')]
+    .find(button => button.textContent === name).click()
+  const modalButton = name => [...document.querySelector('[role="dialog"]').querySelectorAll('button')]
+    .find(button => button.textContent.trim() === name).click()
+  action(0, '去邮箱'); await flush()
+  check(text().includes('当前托管邮箱已改变') && !window.opened.length, 'invalid destination stays pending')
+  action(1, '去邮件审核'); await flush()
+  const opened = window.opened.at(-1)
+  check(opened?.name === 'email' && opened.query.productId === 'B' && opened.query.recipientKey === 'owner' &&
+    opened.query.draftId === 'D' && text().includes('待处理 2 项'), 'exact draft navigation preserves feedback: ' + text())
+  action(0, '不适用'); await flush(); modalButton('取消'); await flush()
+  check(text().includes('待处理 2 项'), 'cancel does not write feedback')
+  action(0, '不适用'); await flush()
+  const input = document.querySelector('textarea')
+  input.value = '重试'; input.dispatchEvent(new Event('input'))
+  modalButton('确认不适用'); await flush()
+  check(document.querySelector('[role="dialog"]').textContent.includes('暂时无法保存') && input.value === '重试', 'save failure keeps reason')
+  input.value = ''; input.dispatchEvent(new Event('input'))
+  modalButton('确认不适用'); await flush()
+  check(!document.querySelector('[role="dialog"]') && text().includes('已完成 1/2'), 'optional feedback reason')
+  action(0, '标记完成'); await flush()
+  check(text().includes('已完成 2/2') && text().includes('今日适用事项已完成'), 'manual completion')
+  snapshot = structuredClone(list)
+  notify(); await flush()
+  action(0, '不适用'); await flush()
   now += 120_000
   notify(); await flush()
+  check(!document.querySelector('[role="dialog"]'), 'midnight closes stale feedback dialog')
   check(date.dateTime === '2026-11-30' && !text().includes('业务依据 公司D'), 'previous day removed')
   snapshot = { ...list, date: '2026-11-30' }
   notify(); await flush()
   check(text().includes('业务依据 公司D'), 'new day loaded')
+}
+
+async function reviewFlow() {
+  const check = (value, msg) => { if (!value) throw new Error(msg) }
+  const flush = () => new Promise(resolve => setTimeout(resolve, 20))
+  const date = new Date()
+  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  const items = ['P', 'Q'].map(product => ({
+    id: product, title: product, basis: '客户草稿', feedback: { state: 'pending' },
+    target: { kind: 'outreach_draft', product_id: product, lead_id: 'L', recipient_key: 'buyer', draft_id: product + '-D' },
+  }))
+  const list = { date: day, workspaceContext: { root: '/fixture', generation: 1 }, items,
+    generation: { attempt_id: 'today', state: 'ready', outcome: 'has_items' } }
+  let replace = false
+  window.ftcs = {
+    ensureDailySuggestions: async () => structuredClone(list),
+    resolveDailySuggestionTarget: async ref => items.find(i => i.id === ref.itemId).target,
+    listEmailDrafts: async productId => ({ productId, drafts: [{ leadId: 'L', companyName: '采购商' }],
+      stats: { total: 1, pendingReview: 1, pendingHigh: 0 }, pendingHighLeadIds: [] }),
+    getEmailRecipientPool: async () => ({ ok: true, defaultRecipientKey: 'company',
+      pool: [{ recipientKey: 'company', kind: 'company', emails: [] }, { recipientKey: 'buyer', kind: 'person', email: 'buyer@example.org' }] }),
+    getEmailDraftSlot: async input => ({ ...input, ok: true, exists: true, version: 'v1', email: 'buyer@example.org',
+      name: 'Buyer', recipientAliases: [], personalizationEvidence: [], status: 'pending_review', language: 'en',
+      subject: input.recipientKey, body: input.productId + ' 正文', draftId: replace ? 'replacement' : input.productId + '-D' }),
+  }
+  document.body.innerHTML = '<div id="root"></div>'
+  await DailyHome.mountReviewFlow()
+  await flush()
+  const open = async index => {
+    document.querySelectorAll('.daily-row__actions .btn-secondary')[index].click()
+    await flush()
+  }
+  await open(0)
+  const field = () => document.querySelector('textarea.email-preview__textarea')
+  check(field()?.value === 'P 正文' && document.querySelector('.email-preview [aria-selected="true"]')?.textContent.includes('buyer'), 'review opens the intended slot')
+  field().value = '未保存的修改'
+  field().dispatchEvent(new Event('input'))
+  await window.navigate('home'); await flush()
+  await open(1)
+  const modalButton = name => [...document.querySelector('[role="dialog"]').querySelectorAll('button')].find(b => b.textContent.trim() === name)
+  check(modalButton('取消'), 'dirty cross-product confirmation')
+  modalButton('取消').click(); await flush()
+  await open(0)
+  check(field()?.value === '未保存的修改', 'cancel preserves unsaved edits')
+  await window.navigate('home'); await flush()
+  await open(1)
+  replace = true
+  modalButton('放弃修改并前往').click(); await flush()
+  check(document.body.innerText.includes('原草稿已删除或被替换') && !field(), 'replacement after lookup is never shown as the original')
 }
 
 app.whenReady().then(async () => {
@@ -153,7 +259,13 @@ app.whenReady().then(async () => {
     }
     if (!await win.webContents.executeJavaScript("document.querySelector('details').open"))
       throw new Error('Enter should open the focused feedback group')
-    console.log('US-DW-01 home component checks passed')
+    await win.loadURL('about:blank')
+    const reviewError = await win.webContents.executeJavaScript(
+      '(async () => { try {' + bundle + '\n;await (' + reviewFlow.toString() +
+        ')() } catch (error) { return String(error.stack || error) } })()',
+    )
+    if (reviewError) throw new Error(reviewError)
+    console.log('US-DW-01/03 home component checks passed')
     process.exitCode = 0
   } catch (error) {
     console.error(error)

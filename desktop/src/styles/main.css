@@ -1613,6 +1613,11 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 .daily-row__title { font-size: 13px; line-height: 1.5; font-weight: 600; }
+.daily-row__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.daily-row__actions button:not(.btn-secondary) { border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 12px; }
+.daily-row__actions button:hover { color: var(--text-primary); }
+.daily-feedback-label { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; }
+.daily-feedback-label textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .daily-row__basis, .daily-row__reason { grid-column: 1 / -1; }
 .daily-history {
   display: flex;

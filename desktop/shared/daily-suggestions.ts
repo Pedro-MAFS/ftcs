@@ -1,5 +1,6 @@
 import type {
   SuggestionInput,
+  SuggestionReference,
   SuggestionsSubmission,
 } from '../../workspace/mcp-servers/lead-store/src/daily-suggestions'
 
@@ -25,6 +26,17 @@ export interface DailyList {
 }
 
 export type SuggestionResult = { ok: true; list: DailyList } | { ok: false; message: string; busy?: boolean }
+
+export type DailyHomeList = DailyList & { workspaceContext: { root: string; generation: number } }
+export interface DailyItemRef {
+  workspaceContext: DailyHomeList['workspaceContext']
+  date: string
+  attemptId: string
+  itemId: string
+}
+export type FeedbackChoice = { state: 'done' } | { state: 'not_applicable'; reason?: string }
+export type DailyDestination = Exclude<SuggestionInput['target'], { kind: 'website' }> |
+  Extract<SuggestionReference, { kind: 'site_commit' }>
 
 export function localDay(now = new Date()) {
   return [

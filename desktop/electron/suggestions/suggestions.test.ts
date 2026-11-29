@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
-import { SuggestionAttempt, readList, recoverList } from './store'
+import { SuggestionAttempt, claimDay, readList, recoverList, saveFeedback } from './store'
+import { resolveDestination } from './validation'
+import { localDay } from '../../shared/daily-suggestions'
 import { checkSuggestionRead } from './files'
 import { DailySuggestionRunner } from './runner'
 import { TaskLifecycle, type Begin, type TaskRecord } from '../tasks/lifecycle'
@@ -78,6 +80,76 @@ test('save checks references, preserves feedback on retry, and advances only a s
   assert.equal(readList(root, retry.day)?.generation.outcome, 'nothing_due')
 })
 
+test('manual feedback survives concurrent writes, retries, conflicts and expired actions', async (t) => {
+  const { root, item } = fixture(t)
+  const day = localDay()
+  const attempt = new SuggestionAttempt(root, day)
+  attempt.begin()
+  await attempt.submit({ task_id: randomUUID(), outcome: 'has_items', items: [
+    item, { ...item, action: 'follow_up_commitment' },
+  ] }, () => {})
+  const list = attempt.current()
+  const ref = { date: day, attemptId: attempt.id, itemId: list.items[0].id, workspaceContext: { root, generation: 1 } }
+  const second = { ...ref, itemId: list.items[1].id }
+  const release = claimDay(root, day)!
+  const guard = () => {}
+  const saves = Promise.all([
+    saveFeedback(root, ref, { state: 'not_applicable', reason: '  同事跟进  ' }, guard),
+    saveFeedback(root, second, { state: 'done' }, guard),
+  ])
+  release()
+  await saves
+  const saved = readList(root, day)!
+  assert.deepEqual(saved.generation, list.generation)
+  assert.deepEqual(saved.items.map(i => i.id), list.items.map(i => i.id))
+  assert.deepEqual(saved.items.map(i => i.feedback.state), ['not_applicable', 'done'])
+  assert.equal(saved.items[0].feedback.reason, '同事跟进')
+  assert.ok(saved.items[0].feedback.updated_at)
+  assert.equal((await saveFeedback(root, second, { state: 'done' }, guard)).conflict, false)
+  assert.equal((await saveFeedback(root, ref, { state: 'done' }, guard)).conflict, true)
+  await assert.rejects(saveFeedback(root, { ...ref, attemptId: 'stale' }, { state: 'done' }, guard), /更新/)
+  await assert.rejects(saveFeedback(root, { ...ref, date: '2000-01-01' }, { state: 'done' }, guard), /日期/)
+  const held = claimDay(root, day)!
+  let switched = false
+  const waiting = saveFeedback(root, ref, { state: 'done' }, () => { if (switched) throw new Error('工作区已改变') })
+  switched = true
+  held()
+  await assert.rejects(waiting, /工作区/)
+  assert.deepEqual(readList(root, day), saved)
+})
+
+test('navigation resolves current object identity without reapplying generation eligibility', async (t) => {
+  const { root, write, item, account } = fixture(t)
+  type Item = Parameters<typeof resolveDestination>[1]
+  const resolve = (action: Item['action'], target: Item['target'], evidence: Item['evidence'] = [{ use_target: true }]) =>
+    resolveDestination(root, { ...item, action, target, evidence })
+  const mail = { ...item.target, kind: 'mail_message' as const }
+  for (const action of ['reply_to_mail', 'follow_up_commitment'] as const)
+    assert.deepEqual(await resolve(action, mail), mail)
+  write('data/mail/workspace.json', { active_account_id: randomUUID() })
+  await assert.rejects(resolve('reply_to_mail', mail), /邮箱已改变/)
+  write('data/mail/workspace.json', { active_account_id: account })
+  write('data/products/P/profile.json', { id: 'P' })
+  write('data/exploration/P/runs/R.json', { status: 'running', rounds: ['R1'] })
+  write('data/leads/P/scored.json', { leads: [{ id: 'L', product_id: 'P' }] })
+  const explore = { kind: 'explore' as const, product_id: 'P' }
+  assert.deepEqual(await resolve('run_web_search', explore), explore)
+  const lead = { kind: 'lead' as const, product_id: 'P', lead_id: 'L' }
+  assert.deepEqual(await resolve('follow_up_lead', lead), lead)
+  const draft = { ...lead, kind: 'outreach_draft' as const, recipient_key: 'company', draft_id: 'D' }
+  write('data/emails/L/draft.json', { product_id: 'P', lead_id: 'L', id: 'D', status: 'approved', subject: '交期', body: '下周发货' })
+  assert.deepEqual(await resolve('review_outreach_draft', draft), draft)
+  await assert.rejects(resolve('review_outreach_draft', { ...draft, draft_id: 'old' }), /替换/)
+  write('data/products/P/profile.json', { id: 'P', status: 'archived' })
+  await assert.rejects(resolve('follow_up_lead', lead), /归档/)
+  const commit = { kind: 'site_commit' as const, repo_id: 81, branch: 'main', commit_sha: 'a'.repeat(40) }
+  const target = { id: 81, branch: 'main' }
+  write('.ftcs/site-release.json', { version: 1, createdRepositories: [], target,
+    commitSha: 'b'.repeat(40), history: [{ target, commitSha: commit.commit_sha }] })
+  assert.deepEqual(await resolve('check_site_release', { kind: 'website' }, [{ ref: commit }]), commit)
+  await assert.rejects(resolve('check_site_release', { kind: 'website' }, [{ ref: { ...commit, branch: 'other' } }]), /提交/)
+})
+
 test('filtered reads reject out-of-scope directories, other mailboxes and symlinks', (t) => {
   const { root, write, folder } = fixture(t)
   checkSuggestionRead(root, 'grep', { path: folder })
@@ -145,7 +217,7 @@ test('drafts, R1 exploration and site commits use their actual product, slot, ro
 })
 
 test('a workspace run requires begin, the owner session, and a save before done', async (t) => {
-  const { root } = fixture(t)
+  const { root, item } = fixture(t)
   const records: TaskRecord[] = []
   const runner = new DailySuggestionRunner(() => root, new TaskLifecycle((r) => records.push(r)))
   let unlock!: () => void
@@ -183,11 +255,16 @@ test('a workspace run requires begin, the owner session, and a save before done'
     taskID: task.task_id,
     tool: 'lead-store_daily_suggestions_save',
   }
-  const input = { task_id: task.task_id, outcome: 'insufficient_data', items: [] }
+  const input = { task_id: task.task_id, outcome: 'has_items', items: [item] }
   await assert.rejects(runner.save({ ...ctx, sessionID: 'chat' }, input))
   await assert.rejects(runner.save(ctx, { ...input, task_id: randomUUID() }))
   await runner.save(ctx, input)
+  const ready = runner.today()!
+  const ref = { workspaceContext: { root, generation: 1 }, date: ready.date, attemptId: ready.generation.attempt_id, itemId: ready.items[0].id }
+  await saveFeedback(root, ref, { state: 'done' }, () => {})
+  await runner.save(ctx, input)
   await runner.cancel()
+  assert.equal(runner.today()!.items[0].feedback.state, 'done')
   assert.ok((await job).ok)
   assert.equal(records.at(-1)?.state, 'succeeded')
   assert.equal((await runner.generate(null, true)).ok, true)
@@ -195,7 +272,6 @@ test('a workspace run requires begin, the owner session, and a save before done'
 
 test('a second generator cannot interrupt the live day; a recovered orphan can retry', async (t) => {
   const { root } = fixture(t)
-  const { claimDay } = await import('./store')
   const day = '2026-11-29'
   const release = claimDay(root, day)!
   const attempt = new SuggestionAttempt(root, day)

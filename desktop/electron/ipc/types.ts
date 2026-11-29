@@ -121,6 +121,8 @@ export const IPC = {
   WORKFLOW_CLAIM: 'workflow:claim',
   WORKFLOW_RELEASE: 'workflow:release',
   SCHEDULE_RENDERER_READY: 'schedule:renderer-ready',
+  DAILY_SUGGESTIONS_RESOLVE: 'suggestions:resolve',
+  DAILY_SUGGESTIONS_FEEDBACK: 'suggestions:feedback',
   DAILY_SUGGESTIONS_GET: 'suggestions:get',
   DAILY_SUGGESTIONS_GENERATE: 'suggestions:generate',
   AGENT_CURRENT_SESSION: 'agent:current-session',

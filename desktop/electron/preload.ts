@@ -522,6 +522,10 @@ const api = {
     ipcRenderer.on(IPC.DAILY_SUGGESTIONS_CHANGED, listener)
     return () => { ipcRenderer.removeListener(IPC.DAILY_SUGGESTIONS_CHANGED, listener) }
   },
+  resolveDailySuggestionTarget: (ref: import('../shared/daily-suggestions').DailyItemRef) =>
+    ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_RESOLVE, ref),
+  setDailySuggestionFeedback: (ref: import('../shared/daily-suggestions').DailyItemRef, choice: import('../shared/daily-suggestions').FeedbackChoice) =>
+    ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_FEEDBACK, ref, choice),
   getDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_GET),
   generateDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_GENERATE),
   currentAgentSession: (): Promise<string | null> => ipcRenderer.invoke(IPC.AGENT_CURRENT_SESSION),

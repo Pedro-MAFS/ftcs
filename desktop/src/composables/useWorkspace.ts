@@ -350,9 +350,11 @@ export function whenPipelineReady(): Promise<void> {
 export function useWorkspace() {
   ensureWorkspaceBindings()
 
-  function selectProduct(id: string): void {
+  function selectProduct(id: string): Promise<void> {
     activeProductId.value = id
-    void loadActiveProfile().then(() => refreshPipelineArtifacts())
+    return loadActiveProfile().then(() => {
+      if (activeProductId.value === id) return refreshPipelineArtifacts()
+    })
   }
 
   async function deleteProduct(id: string): Promise<{ ok: boolean; message: string }> {
