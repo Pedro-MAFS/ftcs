@@ -11,14 +11,6 @@ import {
 
 import type { DailyList } from '../../shared/daily-suggestions'
 
-export function localDay(now = new Date()) {
-  return [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, '0'),
-    String(now.getDate()).padStart(2, '0'),
-  ].join('-')
-}
-
 function filename(root: string, day: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error('清单日期无效')
   return workspacePath(root, 'data/suggestions', day.slice(0, 7), day + '.json')
