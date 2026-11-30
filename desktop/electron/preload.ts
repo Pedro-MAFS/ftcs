@@ -485,6 +485,7 @@ const api = {
     intensity: 'low' | 'medium' | 'high',
   ): Promise<{ ok: boolean; exploreIntensity: 'low' | 'medium' | 'high' }> =>
     ipcRenderer.invoke(IPC.SETTINGS_SET_EXPLORE_INTENSITY, intensity),
+  restartInWorkspace: (dir: string): Promise<void> => ipcRenderer.invoke(IPC.SETTINGS_RESTART_WORKSPACE, dir),
   pickWorkspace: (): Promise<{ path: string | null }> =>
     ipcRenderer.invoke(IPC.SETTINGS_PICK_WORKSPACE),
   getPathForFile: (file: File): string => {

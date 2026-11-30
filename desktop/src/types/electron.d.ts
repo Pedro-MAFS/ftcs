@@ -1152,12 +1152,8 @@ declare global {
           planName?: string | null
         }>
       }>
-      pickWorkspace: () => Promise<{
-        path: string | null
-        restarted?: boolean
-        settings?: import('./settings').SettingsSnapshot
-        status?: AppStatus
-      }>
+      pickWorkspace: () => Promise<{ path: string | null }>
+      restartInWorkspace: (dir: string) => Promise<void>
       getPathForFile: (file: File) => string
       listLibrary: (cwd?: string) => Promise<LibrarySnapshot>
       addWebsite: (url: string, cwd?: string) => Promise<LibraryMutationResult>

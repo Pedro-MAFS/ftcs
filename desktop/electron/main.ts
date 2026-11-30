@@ -38,6 +38,7 @@ import {
   shell,
   type BrowserWindowConstructorOptions,
 } from 'electron'
+import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadDesktopEnvFile } from './config/load-desktop-env'
@@ -82,7 +83,7 @@ import { placesOfficialKeyMemory } from './gateway/places-official-key-memory'
 import { setPlacesMcpInjection } from './opencode/places-mcp-env'
 import { writeUserPrefs, readUserPrefs } from './config/user-prefs'
 import { storedMainViewLayout, writableMainViewLayout } from './config/main-view-layout'
-import { initializeWorkspace, ensureMcpServersReady } from './config/workspace-init'
+import { initializeWorkspace } from './config/workspace-init'
 import {
   addWebsite,
   createFolder,
@@ -246,7 +247,6 @@ import {
   claimManualWorkflow,
   handleScheduleRunResult,
   releaseManualWorkflow,
-  resetScheduleWorkspace,
   scheduledExecution,
   scheduleRendererReady,
   tickWorkflowScheduler,
@@ -270,6 +270,13 @@ const desktopLog = installConsoleLogging(path.join(app.getPath('userData'), 'log
 
 // 尽早加载 desktop/.env（electron-vite 不会把 FTCS_* 写入 process.env）
 loadDesktopEnvFile()
+const launchEnv = { ...process.env }
+const workspaceRestartArg = '--ftcs-workspace-restart'
+const afterWorkspaceRestart = process.argv.includes(workspaceRestartArg)
+if (afterWorkspaceRestart) {
+  const savedRoot = readUserPrefs().workspaceRoot
+  if (savedRoot) process.env.FTCS_WORKSPACE = savedRoot
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -428,6 +435,8 @@ async function reloadOpenCodeRuntime(): Promise<void> {
   await runtime.restart().finally(wakeWorkflowScheduler)
 }
 
+let pickedWorkspace: string | null = null
+let restartWorkspace: string | null = null
 let switchingWorkspace = false
 let workspaceGeneration = 0
 
@@ -1597,66 +1606,23 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle(IPC.PLACES_OFFICIAL_APPLY, async () => applyPlacesOfficialKey())
   ipcMain.handle(IPC.PLACES_OFFICIAL_REFRESH, async () => refreshPlacesOfficialKey())
-  ipcMain.handle(IPC.SETTINGS_PICK_WORKSPACE, async () => {
+  ipcMain.handle(IPC.SETTINGS_PICK_WORKSPACE, async event => {
+    checkWorkspaceSender(event)
     const dir = await pickWorkspaceDirectory()
-    if (!dir) return { path: null, restarted: false }
-
-    if (siteRuntime.hasActive() || sitePublish.hasActive() || pagesCreationInFlight) {
-      const choice = await dialog.showMessageBox({
-        type: 'question',
-        title: '切换工作区',
-        message: '当前站点仍有预览、构建或发布操作正在运行。',
-        detail: '切换前需要停止本地操作；远端提交或项目创建需要等待结果。',
-        buttons: ['停止并切换', '取消'],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      if (choice.response !== 0) return { path: null, restarted: false }
-      if (pagesCreationInFlight || !await sitePublish.shutdown()) {
-        await dialog.showMessageBox({ type: 'error', message: '发布操作尚未停止或远端结果未确认，请稍后再切换工作区。' })
-        return { path: null, restarted: false }
-      }
-      if (!await siteRuntime.shutdown()) {
-        await dialog.showMessageBox({ type: 'error', message: '站点进程停止未确认，请检查后再切换工作区。' })
-        return { path: null, restarted: false }
-      }
-    }
-
-    await flushMailDrafts()
-    const init = initializeWorkspace(dir, { forceManaged: true })
-    closeViewedSession()
+    const current = getWorkspaceRoot()
+    pickedWorkspace = dir && path.relative(current, dir) !== '' ? dir : null
+    if (pickedWorkspace && existsSync(current) && path.relative(realpathSync.native(current), realpathSync.native(pickedWorkspace)) === '')
+      pickedWorkspace = null
+    return { path: pickedWorkspace }
+  })
+  ipcMain.handle(IPC.SETTINGS_RESTART_WORKSPACE, (event, dir: string) => {
+    checkWorkspaceSender(event)
+    if (!dir || dir !== pickedWorkspace || switchingWorkspace || isCleaningUp)
+      throw new Error('请重新选择工作区目录')
+    pickedWorkspace = null
+    restartWorkspace = dir
     switchingWorkspace = true
-    workspaceGeneration++
-    pendingMascotSuggestion = null
-    notifySuggestionChange()
-    try {
-      await getAgentRunner().stopDailySuggestions('切换工作区，建议生成已取消')
-      resetScheduleWorkspace()
-      siteSource.close()
-      chatReferences.clear()
-      writeUserPrefs({ workspaceRoot: dir })
-      process.env.FTCS_WORKSPACE = dir
-      mailbox.start()
-
-      // 新工作区通常需安装/构建 MCP 依赖
-      await ensureMcpServersReady(dir)
-
-      if (!runtime) {
-        runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
-      }
-      await runtime.restart().finally(wakeWorkflowScheduler)
-      return {
-        path: dir,
-        restarted: true,
-        init,
-        settings: getSettingsSnapshot(),
-        status: await buildAppStatus(),
-      }
-    } finally {
-      switchingWorkspace = false
-      notifySuggestionChange()
-      wakeWorkflowScheduler()
-    }
+    app.quit()
   })
 
   ipcMain.handle(IPC.LIBRARY_LIST, (_event, cwd?: string) => buildLibrarySnapshot(cwd ?? ''))
@@ -2602,7 +2568,7 @@ app.whenReady().then(async () => {
   registerIpcHandlers()
   mailbox.start()
 
-  startHidden = shouldStartHidden()
+  startHidden = !afterWorkspaceRestart && shouldStartHidden()
   if (startHidden && windowsBackground) background.state = 'background'
   syncOpenAtLoginFromPrefs()
 
@@ -2663,12 +2629,25 @@ app.on('before-quit', (event) => {
     try {
       await flushMailDrafts()
       background.savedDrafts()
+      if (restartWorkspace) {
+        if (pagesCreationInFlight || !await sitePublish.shutdown())
+          throw new Error('站点发布或项目创建尚未结束，请稍后再切换工作区。')
+        if (!await siteRuntime.shutdown()) throw new Error('站点进程尚未停止，请稍后再试。')
+        initializeWorkspace(restartWorkspace, { forceManaged: true })
+        // Services being stopped must keep resolving paths against the old workspace.
+        process.env.FTCS_WORKSPACE = getWorkspaceRoot()
+        writeUserPrefs({ workspaceRoot: restartWorkspace })
+        workspaceGeneration++
+      }
     } catch (error) {
+      const wasSwitching = switchingWorkspace
+      restartWorkspace = null
+      switchingWorkspace = false
       background.cancelQuit()
       isCleaningUp = false
       isQuitting = false
       showMainWindow(mainWindow)
-      dialog.showErrorBox('无法退出 FTCS', `保存草稿或关窗设置失败，请处理后重试。\n${error instanceof Error ? error.message : ''}`)
+      dialog.showErrorBox(wasSwitching ? '无法切换工作区' : '无法退出 FTCS', error instanceof Error ? error.message : String(error))
       return
     }
     isQuitting = true
@@ -2688,6 +2667,20 @@ app.on('before-quit', (event) => {
     } catch (err) {
       console.error('[opencode] cleanup on quit failed:', err)
     } finally {
+      if (restartWorkspace) {
+        // electron-vite exits with its Electron child. The dev launcher restarts both.
+        if (!app.isPackaged && launchEnv.FTCS_DEV_RESTART_CODE === '75') {
+          app.exit(75)
+          return
+        }
+        // Workspace .env values loaded by OpenCode must not leak into the new process.
+        for (const key of Object.keys(process.env)) if (!(key in launchEnv)) delete process.env[key]
+        Object.assign(process.env, launchEnv)
+        process.env.FTCS_WORKSPACE = restartWorkspace
+        const args = process.argv.slice(1).filter(arg => arg !== '--hidden' && arg !== workspaceRestartArg)
+        const portable = process.platform === 'win32' && app.isPackaged && launchEnv.PORTABLE_EXECUTABLE_FILE
+        app.relaunch({ args: [...args, workspaceRestartArg], ...(portable ? { execPath: portable } : {}) })
+      }
       app.exit(0)
     }
   })()

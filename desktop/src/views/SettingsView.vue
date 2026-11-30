@@ -295,7 +295,8 @@ const todayCompletionLabel = computed(() => {
 })
 const proxyDiag = ref('')
 const placesTestDiag = ref('')
-const workspaceDiag = ref('')
+const selectedWorkspace = ref<string | null>(null)
+const workspaceBusy = ref(false)
 const r2SitesDiag = ref('')
 const showTodayUsage = computed(() => {
   const u = usage.value
@@ -834,22 +835,27 @@ async function onResetSettings(): Promise<void> {
 }
 
 async function onPickWorkspace(): Promise<void> {
-  if (!window.ftcs?.pickWorkspace) return
+  if (!window.ftcs || workspaceBusy.value) return
+  workspaceBusy.value = true
   try {
-    const result = await window.ftcs.pickWorkspace()
-    if (result.path && 'settings' in result && result.settings) {
-      applySnapshot(result.settings as SettingsSnapshot)
-      const initReason =
-        result && 'init' in result && result.init && typeof result.init === 'object'
-          ? String((result.init as { reason?: string }).reason ?? '')
-          : ''
-      workspaceDiag.value = initReason
-      message.value = '工作区已切换'
-      await refresh()
-      await loadR2Sites()
-    }
+    selectedWorkspace.value = (await window.ftcs.pickWorkspace()).path
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    workspaceBusy.value = false
+  }
+}
+
+async function restartInWorkspace() {
+  if (!selectedWorkspace.value || workspaceBusy.value || !window.ftcs) return
+  workspaceBusy.value = true
+  try {
+    await window.ftcs.restartInWorkspace(selectedWorkspace.value)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    workspaceBusy.value = false
+    selectedWorkspace.value = null
   }
 }
 
@@ -1851,13 +1857,12 @@ async function onCheckUpdate(): Promise<void> {
               :value="snapshot?.workspaceRoot ?? '—'"
               readonly
             />
-            <button type="button" class="btn-secondary" @click="onPickWorkspace">更改…</button>
+            <button type="button" class="btn-secondary" :disabled="workspaceBusy" @click="onPickWorkspace">更改…</button>
           </div>
           <p class="hint-line">
             <Icon name="info" :size="12" />
             存放你的资料与设置的文件夹，切换后应用会自动重启
           </p>
-          <DiagnosticDetails v-if="workspaceDiag" :text="workspaceDiag" />
         </section>
 
         <hr class="settings-divider" />
@@ -2022,6 +2027,17 @@ async function onCheckUpdate(): Promise<void> {
     </div>
 
     <ConfirmDialog
+      :open="!!selectedWorkspace"
+      title="切换工作区并重启 FTCS？"
+      message="FTCS 将保存邮件草稿、停止当前任务和站点预览，然后在以下目录重新打开。"
+      confirm-label="切换并重启"
+      :busy="workspaceBusy"
+      @confirm="restartInWorkspace"
+      @cancel="selectedWorkspace = null"
+    >
+      <p class="workspace-target">{{ selectedWorkspace }}</p>
+    </ConfirmDialog>
+    <ConfirmDialog
       :open="confirmLogout"
       title="退出登录？"
       message="退出后本地工作区数据仍保留，意见反馈等账号功能将不可用。"
@@ -2043,3 +2059,7 @@ async function onCheckUpdate(): Promise<void> {
     />
   </section>
 </template>
+
+<style scoped>
+.workspace-target { overflow-wrap: anywhere; }
+</style>

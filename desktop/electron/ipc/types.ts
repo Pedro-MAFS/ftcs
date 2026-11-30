@@ -38,6 +38,7 @@ export const IPC = {
   LAYOUT_GET: 'layout:get',
   LAYOUT_SET: 'layout:set',
   SETTINGS_SAVE: 'settings:save',
+  SETTINGS_RESTART_WORKSPACE: 'settings:restart-workspace',
   SETTINGS_PICK_WORKSPACE: 'settings:pick-workspace',
   SETTINGS_SET_OPEN_AT_LOGIN: 'settings:set-open-at-login',
   SETTINGS_SET_BACKGROUND: 'settings:set-background',
