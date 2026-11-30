@@ -252,6 +252,8 @@ async function scheduleFlow() {
   let notify = () => {}
   const task = { task_id: 'daily-run', state: 'running', session_id: 'daily-session',
     task_type: 'generate-daily-suggestions', started_at: new Date().toISOString(), message: '正在生成' }
+  const older = { ...task, task_id: 'prior', session_id: 'prior-session' }
+  let stream, watched, stopped
   window.ftcs = {
     listWorkflowSchedules: async () => ({ ok: true, context, daily, schedules: [], dailyState: state }),
     saveWorkflowSchedule() { throw new Error('意外写入获客计划') },
@@ -259,8 +261,16 @@ async function scheduleFlow() {
     onDailySuggestionsChanged(fn) { notify = fn; return () => {} },
     getScheduleHistory: async (ctx, id) => {
       check(ctx.root === context.root && id === task.task_type, 'opened the intended task')
-      return { selectedId: task.task_id, tasks: [task], parts: [{ id: 'part', label: '智能体', text: '检查今日工作区变化' }] }
+      return [task, older]
     },
+    onScheduleSession(fn) { stream = fn; return () => {} },
+    async openScheduleSession(ctx, id, taskId, token) {
+      check(ctx.root === context.root && id === task.task_type, 'session belongs to this schedule')
+      watched = token
+      stream({ token, items: [{ id: 'part', kind: 'assistant', title: '模型回复', time: '10:00',
+        body: taskId === task.task_id ? '检查今日工作区变化' : '上一次建议会话' }] })
+    },
+    async closeScheduleSession(token) { stopped = token },
   }
   document.body.innerHTML = '<div id="root"></div>'
   DailyHome.mountSchedules()
@@ -285,7 +295,14 @@ async function scheduleFlow() {
   const draft = agent.querySelector('textarea')
   draft.value = '未发送的聊天草稿'; draft.dispatchEvent(new Event('input'))
   button(row, '查看').click(); await flush()
-  check(agent.innerText.includes('检查今日工作区变化') && !draft.getClientRects().length, 'read-only sidebar history')
+  check(agent.innerText.includes('检查今日工作区变化') && !draft.getClientRects().length, 'read-only sidebar history: ' + agent.innerText)
+  check(agent.querySelector('.tl-item--assistant')?.innerText.includes('检查今日工作区变化'), 'shared chat timeline')
+  const prior = agent.querySelector('[aria-label=选择执行会话]')
+  const previousToken = watched
+  prior.value = older.task_id
+  prior.dispatchEvent(new Event('change')); await flush()
+  stream({ token: previousToken, items: [] }); await flush()
+  check(agent.innerText.includes('上一次建议会话') && stopped === previousToken, 'switch ignores late events')
   button(agent, '返回聊天').click(); await flush()
   check(draft.value === '未发送的聊天草稿' && draft.getClientRects().length, 'return preserves the current chat draft')
 }

@@ -30,33 +30,7 @@ import type {
 } from './onboarding'
 import type { UpdateCheckResult, UpdateDownloadState } from './update'
 
-export type AgentTimelineItem = {
-  id: string
-  kind: 'user' | 'system' | 'assistant' | 'reasoning' | 'tool' | 'error'
-  time: string
-  title: string
-  body: string
-  status?: 'running' | 'done' | 'error'
-  collapsed?: boolean
-  subagent?: {
-    sessionId: string
-    agent: string
-    description: string
-    current: string
-    toolCount: number
-    running: boolean
-    awaiting: boolean
-    startedAt: number
-    finishedAt?: number
-    steps: Array<{
-      id: string
-      kind: 'tool' | 'reasoning' | 'error'
-      title: string
-      body: string
-      status?: 'running' | 'done' | 'error'
-    }>
-  }
-}
+export type AgentTimelineItem = import('../../shared/agent-timeline').AgentTimelineItem
 
 export type AwaitingReplyQuestion = {
   header: string
@@ -1109,7 +1083,10 @@ declare global {
       }) => Promise<boolean>
       listWorkflowSchedules?: () => Promise<import('../../shared/schedule').ScheduleList>
       saveDailySchedule: (context: import('../../shared/schedule').ScheduleContext, settings: import('../../shared/schedule').DailyScheduleSettings) => Promise<void>
-      getScheduleHistory: (context: import('../../shared/schedule').ScheduleContext, id: string, taskId?: string) => Promise<import('../../shared/schedule').ScheduleHistory>
+      getScheduleHistory: (context: import('../../shared/schedule').ScheduleContext, id: string) => Promise<import('../../electron/tasks/lifecycle').TaskRecord[]>
+      openScheduleSession: (context: import('../../shared/schedule').ScheduleContext, id: string, taskId: string, token: string) => Promise<void>
+      closeScheduleSession: (token: string) => Promise<void>
+      onScheduleSession: (callback: (view: import('../../shared/schedule').SessionViewUpdate) => void) => () => void
       saveWorkflowSchedule?: (
         input: WorkflowScheduleSaveInput,
       ) => Promise<

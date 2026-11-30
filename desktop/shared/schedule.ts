@@ -1,4 +1,3 @@
-import type { TaskRecord } from '../electron/tasks/lifecycle'
 import type { WorkflowSchedule } from '../electron/schedule/workflow-schedule-types'
 import type { DailyHomeList, DailyList } from './daily-suggestions'
 
@@ -15,15 +14,10 @@ export interface ScheduleList {
   daily: DailyScheduleSettings
   dailyState?: DailyList['generation']['state']
 }
-export interface HistoryPart {
-  id: string
-  label: string
-  detail?: string
-  text: string
-}
-export interface ScheduleHistory {
-  tasks: TaskRecord[]
-  selectedId: string
-  parts: HistoryPart[]
+export interface ViewedSession {
+  items: import('./agent-timeline').AgentTimelineItem[]
   notice?: string
+}
+export interface SessionViewUpdate extends ViewedSession {
+  token: string
 }

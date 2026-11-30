@@ -9,7 +9,8 @@ import { once } from 'node:events'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { createOpencode } from '@opencode-ai/sdk/v2'
-import { readScheduleHistory } from '../schedule/schedule-history'
+import { observeSession } from '../opencode/view-session'
+import type { ViewedSession } from '../../shared/schedule'
 import { openTaskBridge } from './bridge'
 import type { TaskRecord } from './lifecycle'
 
@@ -243,24 +244,28 @@ test(
     const finished = new Promise<TaskRecord>((resolve) => {
       resolveFinished = resolve
     })
+    let foregroundUpdates = 0
     const nextId = runner.launchButton(
       'draft-outreach-email',
       { product_id: profile.scope.product_id },
       { mode: 'batch' },
       (event) => {
+        if (event.type === 'timeline') foregroundUpdates++
         if (event.type === 'task.changed') {
           states.push(event.task)
           if (event.task.finished_at) resolveFinished(event.task)
         }
       },
-      'workflow',
+      'schedule',
     )
     const next = await finished
     assert.equal(next.task_id, nextId)
-    assert.equal(next.origin, 'workflow')
+    assert.equal(next.origin, 'schedule')
     assert.notEqual(next.session_id, profile.session_id)
     assert.equal(next.state, 'succeeded', next.message)
     await runner.waitForFinishedButton()
+    assert.equal(foregroundUpdates, 0)
+    assert.equal(runner.currentChatSessionId(), profile.session_id)
     testProduct = profile.scope.product_id!
     const leads = path.join(dir, 'data/leads', testProduct)
     fs.mkdirSync(leads, { recursive: true })
@@ -285,9 +290,10 @@ test(
     assert.deepEqual(suggestions.map(task => task.state), ['preparing','preparing','running','succeeded'])
     assert.ok(suggestions[0].session_id)
     assert.notEqual(suggestions[0].session_id, chat)
-    const history = await readScheduleHistory(dir, 'generate-daily-suggestions', undefined, suggestions.slice(-1), client)
-    assert.equal(history.selectedId, queued.generation.attempt_id)
-    assert.ok(history.parts.some(part => part.label.includes('daily_suggestions_save')), JSON.stringify(history))
+    const history = await new Promise<ViewedSession>(resolve => {
+      const stop = observeSession(client!, dir, suggestions[0].session_id, view => { stop(); resolve(view) })
+    })
+    assert.ok(history.items.some(item => item.title.includes('daily_suggestions_save')), history.notice)
     assert.equal(runner.currentChatSessionId(), chat)
   },
 )

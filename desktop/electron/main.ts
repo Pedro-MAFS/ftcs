@@ -235,7 +235,8 @@ import {
 import type { DailyScheduleSettings, ScheduleContext } from '../shared/schedule'
 import type { WorkflowScheduleSaveInput } from './schedule/workflow-schedule-types'
 import { readDailySchedule, saveDailySchedule } from './schedule/daily-schedule'
-import { readScheduleHistory } from './schedule/schedule-history'
+import { observeSession } from './opencode/view-session'
+import { scheduleTasks } from './schedule/schedule-history'
 import {
   deleteWorkflowSchedule,
   listWorkflowSchedules,
@@ -577,14 +578,25 @@ function getWindowOptions(): BrowserWindowConstructorOptions {
   return options
 }
 
+let viewedSession: { token: string; stop: () => void } | undefined
+function closeViewedSession() {
+  viewedSession?.stop()
+  viewedSession = undefined
+}
+
 async function createWindow(): Promise<void> {
   mainWindow = allowCreatedWebContentsDuring(() => new BrowserWindow(getWindowOptions()))
   const win = mainWindow
+  function detachRenderer() {
+    if (win !== mainWindow) return
+    closeViewedSession()
+    scheduleRendererReady(false)
+  }
   win.webContents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => {
-    if (win === mainWindow && mainFrame && !inPlace) scheduleRendererReady(false)
+    if (mainFrame && !inPlace) detachRenderer()
   })
-  win.webContents.on('render-process-gone', () => { if (win === mainWindow) scheduleRendererReady(false) })
-  win.once('closed', () => { if (win === mainWindow) scheduleRendererReady(false) })
+  win.webContents.on('render-process-gone', detachRenderer)
+  win.once('closed', detachRenderer)
   win.on('show', notifySuggestionChange)
   win.on('restore', notifySuggestionChange)
   win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
@@ -1496,12 +1508,27 @@ function registerIpcHandlers(): void {
     tickWorkflowScheduler()
     notifySuggestionChange()
   })
-  ipcMain.handle(IPC.SCHEDULE_HISTORY, async (event, context: ScheduleContext, id: string, taskId?: string) => {
+  ipcMain.handle(IPC.SCHEDULE_HISTORY, (event, context: ScheduleContext, id: string) => {
     checkWorkspaceSender(event)
     checkScheduleContext(context)
-    const history = await readScheduleHistory(context.root, id, taskId, getTaskJournal().snapshot(), runtime?.getClient())
+    return scheduleTasks(id, getTaskJournal().snapshot())
+  })
+  ipcMain.handle(IPC.SESSION_VIEW_OPEN, (event, context: ScheduleContext, id: string, taskId: string, token: string) => {
+    checkWorkspaceSender(event)
     checkScheduleContext(context)
-    return history
+    const task = scheduleTasks(id, getTaskJournal().snapshot()).find(row => row.task_id === taskId)
+    const client = runtime?.getClient()
+    if (!task?.session_id) throw new Error('这次执行没有可打开的会话')
+    if (!client) throw new Error('智能体服务尚未连接')
+    closeViewedSession()
+    viewedSession = { token, stop: observeSession(client, context.root, task.session_id, update => {
+      if (viewedSession?.token === token && workspaceGeneration === context.generation && !event.sender.isDestroyed())
+        event.sender.send(IPC.SESSION_VIEW_UPDATE, { token, ...update })
+    }) }
+  })
+  ipcMain.handle(IPC.SESSION_VIEW_CLOSE, (event, token: string) => {
+    checkWorkspaceSender(event)
+    if (viewedSession?.token === token) closeViewedSession()
   })
   ipcMain.handle(IPC.SCHEDULE_SAVE, (_event, input: WorkflowScheduleSaveInput) =>
     saveWorkflowSchedule(input),
@@ -1597,6 +1624,7 @@ function registerIpcHandlers(): void {
 
     await flushMailDrafts()
     const init = initializeWorkspace(dir, { forceManaged: true })
+    closeViewedSession()
     switchingWorkspace = true
     workspaceGeneration++
     pendingMascotSuggestion = null
@@ -2647,6 +2675,7 @@ app.on('before-quit', (event) => {
     mailbox.stop()
     noteBuiltinBrowserQuitting()
     powerMonitor.off('resume', wakeWorkflowScheduler)
+    closeViewedSession()
     stopWorkflowScheduler()
     destroyAppTray()
     try {

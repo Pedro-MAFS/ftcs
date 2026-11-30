@@ -398,8 +398,16 @@ const api = {
   listWorkflowSchedules: (): Promise<import('../shared/schedule').ScheduleList> => ipcRenderer.invoke(IPC.SCHEDULE_LIST),
   saveDailySchedule: (context: import('../shared/schedule').ScheduleContext, settings: import('../shared/schedule').DailyScheduleSettings) =>
     ipcRenderer.invoke(IPC.DAILY_SCHEDULE_SAVE, context, settings),
-  getScheduleHistory: (context: import('../shared/schedule').ScheduleContext, id: string, taskId?: string) =>
-    ipcRenderer.invoke(IPC.SCHEDULE_HISTORY, context, id, taskId),
+  getScheduleHistory: (context: import('../shared/schedule').ScheduleContext, id: string) =>
+    ipcRenderer.invoke(IPC.SCHEDULE_HISTORY, context, id),
+  openScheduleSession: (context: import('../shared/schedule').ScheduleContext, id: string, taskId: string, token: string) =>
+    ipcRenderer.invoke(IPC.SESSION_VIEW_OPEN, context, id, taskId, token),
+  closeScheduleSession: (token: string) => ipcRenderer.invoke(IPC.SESSION_VIEW_CLOSE, token),
+  onScheduleSession: (callback: (view: import('../shared/schedule').SessionViewUpdate) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, view: import('../shared/schedule').SessionViewUpdate) => callback(view)
+    ipcRenderer.on(IPC.SESSION_VIEW_UPDATE, listener)
+    return () => ipcRenderer.removeListener(IPC.SESSION_VIEW_UPDATE, listener)
+  },
   saveWorkflowSchedule: (
     input: import('./schedule/workflow-schedule-types').WorkflowScheduleSaveInput,
   ): Promise<
