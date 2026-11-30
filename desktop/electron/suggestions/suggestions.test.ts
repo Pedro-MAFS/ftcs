@@ -348,3 +348,19 @@ test('a waiting day expires at midnight and workspace changes release the origin
   assert.equal(readList(root, next.date)?.generation.state, 'cancelled')
   await runner.stop('测试结束')
 })
+
+test('changing the schedule withdraws only an automatic request still waiting to start', async t => {
+  const { root } = fixture(t)
+  const runner = new DailySuggestionRunner(() => root, new TaskLifecycle(() => {}))
+  const first = runner.request(false)!
+  runner.advance(null, true)
+  runner.withdrawAutomatic()
+  assert.equal(runner.today(), undefined)
+  const second = runner.request(false)!
+  assert.notEqual(second.generation.attempt_id, first.generation.attempt_id)
+  const manual = runner.generate(null, true)
+  runner.withdrawAutomatic()
+  assert.equal(runner.today()?.generation.attempt_id, second.generation.attempt_id)
+  await runner.stop('取消')
+  assert.equal((await manual).ok, false)
+})

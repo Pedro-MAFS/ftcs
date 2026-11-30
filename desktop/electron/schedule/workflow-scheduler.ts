@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { dailyScheduleDue, readDailySchedule } from './daily-schedule'
 import { IPC } from '../ipc/types'
 import { getWorkspaceRoot } from '../config/paths'
 import { computeLastDueAt, isDueNow, slotKey } from './workflow-schedule-types'
@@ -40,6 +41,12 @@ export function workflowOccupied() {
 
 export function ownsWorkflow(id: string) {
   return root === getWorkspaceRoot() && (manualPlan === id || dispatched?.payload.executionId === id)
+}
+
+export function scheduledExecution(id?: string) {
+  const payload = dispatched?.payload
+  if (payload && payload.executionId === id && root === getWorkspaceRoot())
+    return { schedule_id: payload.scheduleId, execution_id: payload.executionId }
 }
 
 export function wakeWorkflowScheduler() {
@@ -137,7 +144,7 @@ export function tickWorkflowScheduler(opts: { now?: Date } = {}) {
     }
   }
   try {
-    deps.checkSuggestions(now.getHours() >= 7, !!(manualPlan || dispatched || (hasWindow && waiting.size)))
+    deps.checkSuggestions(dailyScheduleDue(readDailySchedule(currentRoot), now), !!(manualPlan || dispatched || (hasWindow && waiting.size)))
   } catch (error) {
     console.warn('[ftcs:suggestions] check failed', error)
   }

@@ -24,6 +24,11 @@ async function componentBundle() {
           import { createApp, h, KeepAlive } from 'vue'
           import { createMemoryHistory, createRouter, routerKey, RouterView } from 'vue-router'
           import Home from './src/components/workflow/HomeDailySuggestions.vue'
+          import Schedule from './src/components/workflow/WorkflowSchedulePanel.vue'
+          import Agent from './src/components/layout/AgentPanel.vue'
+          export function mountSchedules() {
+            createApp({render: () => h('main', [h(Schedule, {plans: []}), h(Agent)])}).mount('#root')
+          }
           import Review from './src/views/EmailView.vue'
           export async function mountReviewFlow() {
             const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -238,6 +243,53 @@ async function reviewFlow() {
   check(document.body.innerText.includes('原草稿已删除或被替换') && !field(), 'replacement after lookup is never shown as the original')
 }
 
+async function scheduleFlow() {
+  const check = (value, hint) => { if (!value) throw new Error(hint) }
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+  const context = { root: '/schedule-test', generation: 1 }
+  let daily = { enabled: true, timeLocal: '07:00' }
+  let state
+  let notify = () => {}
+  const task = { task_id: 'daily-run', state: 'running', session_id: 'daily-session',
+    task_type: 'generate-daily-suggestions', started_at: new Date().toISOString(), message: '正在生成' }
+  window.ftcs = {
+    listWorkflowSchedules: async () => ({ ok: true, context, daily, schedules: [], dailyState: state }),
+    saveWorkflowSchedule() { throw new Error('意外写入获客计划') },
+    saveDailySchedule: async (ctx, patch) => { check(ctx.root === context.root, 'workspace context'); daily = patch },
+    onDailySuggestionsChanged(fn) { notify = fn; return () => {} },
+    getScheduleHistory: async (ctx, id) => {
+      check(ctx.root === context.root && id === task.task_type, 'opened the intended task')
+      return { selectedId: task.task_id, tasks: [task], parts: [{ id: 'part', label: '智能体', text: '检查今日工作区变化' }] }
+    },
+  }
+  document.body.innerHTML = '<div id="root"></div>'
+  DailyHome.mountSchedules()
+  await flush()
+  const button = (root, name) => [...root.querySelectorAll('button')].find(b => b.textContent.trim() === name)
+  const panel = document.querySelector('.schedule-panel')
+  const row = panel.querySelector('.schedule-item')
+  check(row.innerText.includes('生成今日工作建议') && row.innerText.includes('07:00'), 'built-in row without any products')
+  row.querySelector('[role=switch]').click(); await flush()
+  check(!daily.enabled && row.innerText.includes('已停用'), 'toggle persisted')
+  row.querySelector('[aria-label=更多操作]').click(); await flush()
+  button(row, '编辑').click(); await flush()
+  const editor = panel.querySelector('.schedule-editor')
+  check(!editor.querySelector('select'), 'daily schedule does not require a product or plan')
+  const input = editor.querySelector('[type=time]')
+  input.value = '16:25'; input.dispatchEvent(new Event('input'))
+  button(editor, '保存').click(); await flush()
+  check(daily.timeLocal === '16:25' && !daily.enabled, 'updated time survives while disabled')
+  state = 'running'; notify(); await flush()
+  check(row.innerText.includes('运行中'), 'running status is shown')
+  const agent = document.querySelector('.agent-panel')
+  const draft = agent.querySelector('textarea')
+  draft.value = '未发送的聊天草稿'; draft.dispatchEvent(new Event('input'))
+  button(row, '查看').click(); await flush()
+  check(agent.innerText.includes('检查今日工作区变化') && !draft.getClientRects().length, 'read-only sidebar history')
+  button(agent, '返回聊天').click(); await flush()
+  check(draft.value === '未发送的聊天草稿' && draft.getClientRects().length, 'return preserves the current chat draft')
+}
+
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } })
   try {
@@ -265,7 +317,13 @@ app.whenReady().then(async () => {
         ')() } catch (error) { return String(error.stack || error) } })()',
     )
     if (reviewError) throw new Error(reviewError)
-    console.log('US-DW-01/03 home component checks passed')
+    await win.loadURL('about:blank')
+    const scheduleError = await win.webContents.executeJavaScript(
+      '(async () => { try {' + bundle + '\n;await (' + scheduleFlow.toString() +
+        ')() } catch (error) { return String(error.stack || error) } })()',
+    )
+    if (scheduleError) throw new Error(scheduleError)
+    console.log('Daily home, navigation, schedules and agent history checks passed')
     process.exitCode = 0
   } catch (error) {
     console.error(error)

@@ -9,6 +9,7 @@ import { once } from 'node:events'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { createOpencode } from '@opencode-ai/sdk/v2'
+import { readScheduleHistory } from '../schedule/schedule-history'
 import { openTaskBridge } from './bridge'
 import type { TaskRecord } from './lifecycle'
 
@@ -281,7 +282,12 @@ test(
     assert.ok(suggestionTools.includes('测试产品'), String(JSON.parse(suggestionTools)[3]?.content).slice(0,1000))
     assert.equal(runner.currentChatSessionId(), chat)
     const suggestions = states.filter(task => task.task_type === 'generate-daily-suggestions')
-    assert.deepEqual(suggestions.map(task => task.state), ['preparing','running','succeeded'])
+    assert.deepEqual(suggestions.map(task => task.state), ['preparing','preparing','running','succeeded'])
+    assert.ok(suggestions[0].session_id)
     assert.notEqual(suggestions[0].session_id, chat)
+    const history = await readScheduleHistory(dir, 'generate-daily-suggestions', undefined, suggestions.slice(-1), client)
+    assert.equal(history.selectedId, queued.generation.attempt_id)
+    assert.ok(history.parts.some(part => part.label.includes('daily_suggestions_save')), JSON.stringify(history))
+    assert.equal(runner.currentChatSessionId(), chat)
   },
 )

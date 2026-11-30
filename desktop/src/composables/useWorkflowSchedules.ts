@@ -1,10 +1,22 @@
-import { ref } from 'vue'
-import type { WorkflowSchedule } from '../types/electron'
+import { computed, ref, shallowRef } from 'vue'
+import type { ScheduleContext, ScheduleList } from '../../shared/schedule'
+import { useWorkspaceLayout } from './useWorkspaceLayout'
 
-const schedules = ref<WorkflowSchedule[]>([])
+const listing = shallowRef<ScheduleList>()
+const schedules = computed(() => listing.value?.schedules ?? [])
 const loading = ref(false)
 const listError = ref('')
 let request = 0
+
+export const scheduleHistoryView = shallowRef<{ id: string; name: string; context: ScheduleContext } | null>(null)
+
+export function openScheduleHistory(id: string, name: string) {
+  if (!listing.value) return
+  const layout = useWorkspaceLayout()
+  if (layout.fill.value === 'main') layout.exitFill()
+  if (layout.agentCollapsed.value) layout.toggleAgentCollapsed()
+  scheduleHistoryView.value = { id, name, context: listing.value.context }
+}
 
 async function reloadSchedules() {
   const id = ++request
@@ -14,14 +26,20 @@ async function reloadSchedules() {
     const result = await window.ftcs?.listWorkflowSchedules?.()
     if (id !== request) return
     if (!result?.ok) throw new Error('无法读取定时任务')
-    schedules.value = result.schedules
+    const viewed = scheduleHistoryView.value?.context
+    if (viewed && (viewed.root !== result.context.root || viewed.generation !== result.context.generation))
+      scheduleHistoryView.value = null
+    listing.value = result
   } catch (error) {
-    if (id === request) listError.value = error instanceof Error ? error.message : String(error)
+    if (id === request) {
+      listing.value = undefined
+      listError.value = error instanceof Error ? error.message : String(error)
+    }
   } finally {
     if (id === request) loading.value = false
   }
 }
 
 export function useWorkflowSchedules() {
-  return { schedules, loading, listError, reloadSchedules }
+  return { listing, schedules, loading, listError, reloadSchedules }
 }

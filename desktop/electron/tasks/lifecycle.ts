@@ -34,6 +34,8 @@ export interface TaskRecord {
   task_id: string
   session_id: string
   suggestion_date?: string
+  schedule_id?: string
+  execution_id?: string
   origin: 'chat' | 'button' | 'workflow' | 'schedule'
   task_type: TaskSkill
   scope: Begin['scope']

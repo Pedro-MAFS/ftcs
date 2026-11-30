@@ -67,6 +67,7 @@ watch(() => [list.value?.generation.attempt_id, list.value?.workspaceContext?.ge
 })
 const today = ref(localDay())
 const readError = ref('')
+const loaded = ref(false)
 const retrying = ref(false)
 const generation = computed(() => list.value?.generation)
 const date = computed(() => list.value?.date ?? today.value)
@@ -105,7 +106,7 @@ const status = computed(() => {
       if (generation.value.outcome === 'insufficient_data') return '工作区资料还不足以生成今日建议。'
       if (generation.value.outcome === 'nothing_due') return '今天暂无需要跟进的事项。'
       return ''
-    default: return '正在读取今日建议…'
+    default: return loaded.value ? '今日建议尚未生成。' : '正在读取今日建议…'
   }
 })
 
@@ -134,6 +135,7 @@ async function refresh(mode: 'ensure' | 'read' | 'retry' = 'ensure') {
     else current = await ftcs.ensureDailySuggestions()
     if (version !== revision) return
     today.value = localDay()
+    loaded.value = true
     list.value = current?.date === today.value ? current : null
     readError.value = ''
   } catch (err) {
@@ -172,6 +174,7 @@ function start() {
 }
 function stop() {
   active = false
+  loaded.value = false
   revision++
   list.value = null
   readError.value = ''

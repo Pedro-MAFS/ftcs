@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { OpencodeClient } from '@opencode-ai/sdk/v2'
-import { TaskLifecycle, type Begin, type Done } from '../tasks/lifecycle'
+import { TaskLifecycle, type Begin, type Done, type TaskRecord } from '../tasks/lifecycle'
 import type { ToolIdentity } from '../tasks/bridge'
 import { claimDay, readList, recoverList, SuggestionAttempt } from './store'
 import { localDay, type SuggestionResult } from '../../shared/daily-suggestions'
@@ -12,6 +12,7 @@ export const suggestionSkill = 'generate-daily-suggestions'
 const saveTool = 'lead-store_daily_suggestions_save'
 const tools = ['skill', 'read', 'glob', 'grep', 'lead-store_task_begin', saveTool, 'lead-store_task_done']
 interface Pending {
+  manual: boolean
   attempt: SuggestionAttempt
   release: () => void
   result: Promise<SuggestionResult>
@@ -22,6 +23,7 @@ interface Run extends Pending {
   abort: AbortController
   request: Begin
   session?: string
+  startupFinished?: boolean
 }
 
 export class DailySuggestionRunner {
@@ -31,6 +33,7 @@ export class DailySuggestionRunner {
     private readonly getRoot: () => string,
     private readonly lifecycle: TaskLifecycle,
     private readonly changed: () => void = () => {},
+    private readonly recordStartup?: (task: TaskRecord) => void,
   ) {}
   get currentDay() {
     return this.run?.attempt.root === this.getRoot() ? this.run.attempt.day : undefined
@@ -55,6 +58,7 @@ export class DailySuggestionRunner {
     const day = localDay()
     if (this.pending && (this.pending.attempt.day !== day || this.pending.attempt.root !== root))
       this.finishPending('cancelled', '排队请求的日期或工作区已改变')
+    if (retry && this.pending) this.pending.manual = true
     const existing = this.today()
     if (existing && (!retry || !['cancelled', 'failed'].includes(existing.generation.state))) return existing
     const release = claimDay(root, day)
@@ -70,7 +74,7 @@ export class DailySuggestionRunner {
       const attempt = new SuggestionAttempt(root, day)
       let finish!: Pending['finish']
       const result = new Promise<SuggestionResult>(resolve => { finish = resolve })
-      this.pending = { attempt, release, result, finish }
+      this.pending = { attempt, release, result, finish, manual: retry }
       this.changed()
       return attempt.current()
     } catch (error) {
@@ -79,12 +83,36 @@ export class DailySuggestionRunner {
     }
   }
 
+  withdrawAutomatic() {
+    const pending = this.pending
+    if (!pending || pending.manual) return
+    if (pending.attempt.day !== localDay() || pending.attempt.root !== this.getRoot())
+      return this.finishPending('cancelled', '排队请求的日期或工作区已改变')
+    pending.attempt.withdraw()
+    this.pending = undefined
+    pending.release()
+    pending.finish({ ok: false, message: '已撤回定时生成请求' })
+    this.changed()
+  }
+
+  private recordBeforeBegin(attempt: SuggestionAttempt, session: string, state: 'preparing' | 'cancelled' | 'failed', message: string) {
+    if (!this.recordStartup || attempt.root !== this.getRoot()) return
+    const { generation } = attempt.current()
+    this.recordStartup({
+      task_id: attempt.id, session_id: session, suggestion_date: attempt.day,
+      task_type: suggestionSkill, origin: 'button', scope: {}, state,
+      started_at: generation.requested_at, finished_at: generation.finished_at,
+      revision: 0, message,
+    })
+  }
+
   private finishPending(state: 'cancelled' | 'failed', message: string) {
     const pending = this.pending
     if (!pending) return
     this.pending = undefined
     try {
       pending.attempt.finish(state, message)
+      this.recordBeforeBegin(pending.attempt, '', state, message)
     } finally {
       pending.release()
       pending.finish({ ok: false, message })
@@ -227,6 +255,10 @@ export class DailySuggestionRunner {
         )
       else this.lifecycle.interrupt(run.session, cancelled ? 'cancelled' : 'interrupted', reason)
     }
+    if (!this.lifecycle.snapshot().some(record => record.task_id === run.attempt.id) && !run.startupFinished) {
+      run.startupFinished = true
+      this.recordBeforeBegin(run.attempt, run.session ?? '', cancelled ? 'cancelled' : 'failed', reason)
+    }
     return list
   }
 
@@ -272,6 +304,7 @@ export class DailySuggestionRunner {
       if (!created.data?.id) throw new Error('无法创建建议会话')
       run.session = created.data.id
       this.requireRun(run.session)
+      this.recordBeforeBegin(run.attempt, run.session, 'preparing', '正在启动建议会话')
       const reply = await run.client.session.prompt(
         {
           sessionID: run.session,

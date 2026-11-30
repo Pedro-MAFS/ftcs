@@ -214,6 +214,8 @@ export const IPC = {
   UPDATE_CHECKED: 'update:checked',
   NOTIFY_SET_WORKFLOW_SUPPRESSED: 'notify:set-workflow-suppressed',
   NOTIFY_SHOW_TASK_DONE: 'notify:show-task-done',
+  DAILY_SCHEDULE_SAVE: 'schedule:daily-save',
+  SCHEDULE_HISTORY: 'schedule:history',
   SCHEDULE_LIST: 'schedule:list',
   SCHEDULE_SAVE: 'schedule:save',
   SCHEDULE_DELETE: 'schedule:delete',

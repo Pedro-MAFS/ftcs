@@ -99,7 +99,7 @@ export function slotKey(scheduleId: string, due: Date): string {
 }
 
 /** 下一次计划时间，按本地日历计算，含尚未执行的当前分钟。 */
-export function nextScheduledAt(schedule: WorkflowSchedule, now: Date): Date | null {
+export function nextScheduledAt(schedule: Pick<WorkflowSchedule, 'enabled' | 'timeLocal' | 'recurrence' | 'weekday' | 'lastRunAt' | 'lastDueAt'>, now: Date): Date | null {
   if (!schedule.enabled || !isValidTimeLocal(schedule.timeLocal)) return null
   const [hours, minutes] = schedule.timeLocal.split(':').map(Number)
   const minuteStart = new Date(now).setSeconds(0, 0)

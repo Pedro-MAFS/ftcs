@@ -189,6 +189,11 @@ export class SuggestionAttempt {
     return list
   }
 
+  withdraw() {
+    if (this.current().generation.state !== 'queued') throw new Error('只能撤回排队中的请求')
+    fs.unlinkSync(filename(this.root, this.day))
+  }
+
   begin() {
     const list = this.current()
     if (list.generation.state !== 'queued') throw new Error('建议任务已开始或结束')

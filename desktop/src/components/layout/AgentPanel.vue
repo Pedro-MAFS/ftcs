@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import ScheduleRunHistory from './ScheduleRunHistory.vue'
+import { scheduleHistoryView } from '../../composables/useWorkflowSchedules'
 import Icon from '../shared/Icon.vue'
 import AgentAwaitingReplyCard from './AgentAwaitingReplyCard.vue'
 import AgentPermissionCard from './AgentPermissionCard.vue'
@@ -297,7 +299,9 @@ watch(
       <Icon name="panel-right-open" :size="14" />
     </button>
     <template v-else>
-    <div class="agent-panel__head">
+    <ScheduleRunHistory v-if="scheduleHistoryView" :view="scheduleHistoryView"
+      :key="JSON.stringify([scheduleHistoryView.context, scheduleHistoryView.id])" @close="scheduleHistoryView = null" />
+    <div v-show="!scheduleHistoryView" class="agent-panel__head">
       <div class="agent-panel__title">
         <i
           class="agent-panel__pulse"
@@ -361,6 +365,7 @@ watch(
     </div>
 
     <div
+      v-show="!scheduleHistoryView"
       ref="timelineEl"
       class="agent-panel__timeline"
       @scroll.passive="onTimelineScroll"
@@ -438,14 +443,14 @@ watch(
     </div>
 
     <AgentAwaitingReplyCard
-      v-if="awaitingUserReply"
+      v-if="awaitingUserReply" v-show="!scheduleHistoryView"
       :key="awaitingCardKey"
       :pending="awaitingUserReply"
     />
 
-    <AgentPermissionCard v-if="pendingPermission" :pending="pendingPermission" />
+    <AgentPermissionCard v-if="pendingPermission" v-show="!scheduleHistoryView" :pending="pendingPermission" />
 
-    <div class="agent-panel__composer">
+    <div v-show="!scheduleHistoryView" class="agent-panel__composer">
       <div v-if="mentionQuery" class="mention-list" role="listbox" aria-label="引用资料">
         <p v-if="mentionLoading" class="mention-message">正在读取资料…</p>
         <p v-else-if="!visibleMentions.length" class="mention-message">没有找到匹配的资料。</p>

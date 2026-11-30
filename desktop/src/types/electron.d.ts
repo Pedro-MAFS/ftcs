@@ -1107,10 +1107,9 @@ declare global {
         ok: boolean
         body: string
       }) => Promise<boolean>
-      listWorkflowSchedules?: () => Promise<{
-        ok: boolean
-        schedules: WorkflowSchedule[]
-      }>
+      listWorkflowSchedules?: () => Promise<import('../../shared/schedule').ScheduleList>
+      saveDailySchedule: (context: import('../../shared/schedule').ScheduleContext, settings: import('../../shared/schedule').DailyScheduleSettings) => Promise<void>
+      getScheduleHistory: (context: import('../../shared/schedule').ScheduleContext, id: string, taskId?: string) => Promise<import('../../shared/schedule').ScheduleHistory>
       saveWorkflowSchedule?: (
         input: WorkflowScheduleSaveInput,
       ) => Promise<

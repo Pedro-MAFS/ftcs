@@ -395,10 +395,11 @@ const api = {
     ok: boolean
     body: string
   }): Promise<boolean> => ipcRenderer.invoke(IPC.NOTIFY_SHOW_TASK_DONE, input),
-  listWorkflowSchedules: (): Promise<{
-    ok: boolean
-    schedules: import('./schedule/workflow-schedule-types').WorkflowSchedule[]
-  }> => ipcRenderer.invoke(IPC.SCHEDULE_LIST),
+  listWorkflowSchedules: (): Promise<import('../shared/schedule').ScheduleList> => ipcRenderer.invoke(IPC.SCHEDULE_LIST),
+  saveDailySchedule: (context: import('../shared/schedule').ScheduleContext, settings: import('../shared/schedule').DailyScheduleSettings) =>
+    ipcRenderer.invoke(IPC.DAILY_SCHEDULE_SAVE, context, settings),
+  getScheduleHistory: (context: import('../shared/schedule').ScheduleContext, id: string, taskId?: string) =>
+    ipcRenderer.invoke(IPC.SCHEDULE_HISTORY, context, id, taskId),
   saveWorkflowSchedule: (
     input: import('./schedule/workflow-schedule-types').WorkflowScheduleSaveInput,
   ): Promise<

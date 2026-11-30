@@ -6,7 +6,8 @@ import type {
   WorkflowScheduleRecurrence,
 } from '../../types/electron'
 import { useWorkspace } from '../../composables/useWorkspace'
-import { useWorkflowSchedules } from '../../composables/useWorkflowSchedules'
+import { dailyScheduleId, type DailyScheduleSettings, type ScheduleContext } from '../../../shared/schedule'
+import { openScheduleHistory, useWorkflowSchedules } from '../../composables/useWorkflowSchedules'
 import { useWorkflowExecute } from '../../composables/useWorkflowExecute'
 import { nextScheduledAt } from '../../../electron/schedule/workflow-schedule-types'
 import ConfirmDialog from '../shared/ConfirmDialog.vue'
@@ -19,7 +20,7 @@ const props = defineProps<{
 const { products, activeProductId } = useWorkspace()
 
 const windowsBackground = window.ftcs?.platform === 'win32'
-const { schedules, loading, listError, reloadSchedules } = useWorkflowSchedules()
+const { listing, schedules, loading, listError, reloadSchedules } = useWorkflowSchedules()
 const { runningScheduleId, currentStepLabel } = useWorkflowExecute()
 const now = ref(new Date())
 const openMenu = ref<string | null>(null)
@@ -31,6 +32,7 @@ const closeToTrayEnabled = ref(false)
 const error = ref('')
 const message = ref('')
 const editorOpen = ref(false)
+const editorContext = ref<ScheduleContext>()
 const editingId = ref<string | null>(null)
 
 const form = reactive({
@@ -53,7 +55,7 @@ const WEEKDAYS = [
 ]
 
 const canAdd = computed(() => schedules.value.length < 5)
-const hasEnabledSchedule = computed(() => schedules.value.some((s) => s.enabled))
+const hasEnabledSchedule = computed(() => listing.value?.daily.enabled || schedules.value.some((s) => s.enabled))
 /** 定时需要：开机自启 + 关闭进托盘，缺任一则引导 */
 const showBackgroundHint = computed(
   () => hasEnabledSchedule.value && (!openAtLogin.value || !closeToTrayEnabled.value),
@@ -71,16 +73,31 @@ const productNameById = computed(() => {
   return map
 })
 
-function scheduleName(s: WorkflowSchedule): string {
+type ScheduleRow = WorkflowSchedule | (DailyScheduleSettings & { id: string; recurrence: 'daily' })
+function isWorkflow(s: ScheduleRow): s is WorkflowSchedule { return 'planId' in s }
+
+function scheduleName(s: ScheduleRow): string {
+  if (!isWorkflow(s)) return '生成今日工作建议'
   return [productNameById.value.get(s.productId) || s.productId, planNameById.value.get(s.planId) || s.planId].join(' · ')
 }
 
-function frequency(s: WorkflowSchedule): string {
+function frequency(s: ScheduleRow): string {
   return s.recurrence === 'daily' ? '每日' : '每' + WEEKDAYS[s.weekday ?? 0].label
 }
 
-const rows = computed(() => schedules.value.map(task => ({ task, next: nextScheduledAt(task, now.value) }))
-  .sort((a, b) => (a.next?.getTime() ?? Infinity) - (b.next?.getTime() ?? Infinity)))
+const rows = computed(() => {
+  const tasks: ScheduleRow[] = [...schedules.value]
+  if (listing.value) tasks.push({ ...listing.value.daily, recurrence: 'daily', id: dailyScheduleId })
+  return tasks.map(task => ({ task, next: nextScheduledAt(task, now.value) }))
+    .sort((a, b) => (a.next?.getTime() ?? Infinity) - (b.next?.getTime() ?? Infinity))
+})
+
+function statusLabel(task: ScheduleRow) {
+  if (isWorkflow(task))
+    return task.id === runningScheduleId.value ? ['运行中', currentStepLabel.value].filter(Boolean).join(' · ') : ''
+  const state = listing.value?.dailyState
+  return state ? { queued: '等待执行', running: '运行中', ready: '今日已完成', failed: '今日生成失败', cancelled: '今日已取消' }[state] : ''
+}
 
 function dayLabel(date: Date): string {
   if (date.toDateString() === now.value.toDateString()) return '今天'
@@ -144,14 +161,15 @@ function openCreate(): void {
   error.value = ''
 }
 
-function openEdit(s: WorkflowSchedule): void {
+function openEdit(s: ScheduleRow): void {
   openMenu.value = null
+  editorContext.value = listing.value?.context
   editingId.value = s.id
-  form.productId = s.productId
-  form.planId = s.planId
+  form.productId = isWorkflow(s) ? s.productId : ''
+  form.planId = isWorkflow(s) ? s.planId : ''
   form.enabled = s.enabled
   form.recurrence = s.recurrence
-  form.weekday = s.weekday ?? 1
+  form.weekday = isWorkflow(s) ? s.weekday ?? 1 : 1
   form.timeLocal = s.timeLocal
   editorOpen.value = true
   message.value = ''
@@ -169,18 +187,19 @@ async function onSave(): Promise<void> {
     if (m) {
       timeLocal = `${m[1]!.padStart(2, '0')}:${m[2]}`
     }
-    const res = await window.ftcs.saveWorkflowSchedule({
-      id: editingId.value ?? undefined,
-      productId: form.productId,
-      planId: form.planId,
-      enabled: form.enabled,
-      recurrence: form.recurrence,
-      weekday: form.recurrence === 'weekly' ? form.weekday : null,
-      timeLocal,
-    })
-    if (!res.ok) {
-      error.value = res.message
-      return
+    if (editingId.value === dailyScheduleId && editorContext.value) {
+      await window.ftcs.saveDailySchedule(editorContext.value, { timeLocal, enabled: form.enabled })
+    } else {
+      const res = await window.ftcs.saveWorkflowSchedule({
+        id: editingId.value ?? undefined,
+        productId: form.productId,
+        planId: form.planId,
+        enabled: form.enabled,
+        recurrence: form.recurrence,
+        weekday: form.recurrence === 'weekly' ? form.weekday : null,
+        timeLocal,
+      })
+      if (!res.ok) throw new Error(res.message)
     }
     editorOpen.value = false
     message.value = '已保存定时任务'
@@ -193,15 +212,18 @@ async function onSave(): Promise<void> {
   }
 }
 
-async function onToggle(s: WorkflowSchedule): Promise<void> {
+async function onToggle(s: ScheduleRow): Promise<void> {
   if (saving.value || !window.ftcs?.saveWorkflowSchedule) return
   saving.value = true
   error.value = ''
   message.value = ''
   try {
-    const { id, productId, planId, recurrence, weekday, timeLocal } = s
-    const res = await window.ftcs.saveWorkflowSchedule({ id, productId, planId, recurrence, weekday, timeLocal, enabled: !s.enabled })
-    if (!res.ok) throw new Error(res.message)
+    if (isWorkflow(s)) {
+      const res = await window.ftcs.saveWorkflowSchedule({ ...s, enabled: !s.enabled })
+      if (!res.ok) throw new Error(res.message)
+    } else if (listing.value) {
+      await window.ftcs.saveDailySchedule(listing.value.context, { enabled: !s.enabled, timeLocal: s.timeLocal })
+    }
     await reloadSchedules()
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
@@ -231,17 +253,21 @@ async function onDelete() {
   }
 }
 
+let removeScheduleListener: (() => void) | undefined
 let clock: number | undefined
 function activate() {
   if (clock !== undefined) return
   now.value = new Date()
   clock = window.setInterval(() => { now.value = new Date() }, 30_000)
+  removeScheduleListener = window.ftcs?.onDailySuggestionsChanged?.(reloadSchedules)
   void reloadSchedules()
   void reloadBackgroundPrefs()
 }
 function deactivate() {
   window.clearInterval(clock)
   clock = undefined
+  removeScheduleListener?.()
+  editorOpen.value = false
   openMenu.value = null
   deleteTarget.value = null
 }
@@ -284,15 +310,17 @@ watch(
       <li v-for="{ task, next } in rows" :key="task.id" class="schedule-item">
         <div class="schedule-item__time">
           <strong>{{ task.timeLocal }}</strong>
-          <span>{{ task.id === runningScheduleId ? '计划时刻' : next ? dayLabel(next) : '已停用' }}</span>
+          <span>{{ !task.enabled ? '已停用' : statusLabel(task) ? '计划时刻' : next && dayLabel(next) }}</span>
         </div>
         <div class="schedule-item__info">
           <strong>{{ scheduleName(task) }}</strong>
-          <span v-if="task.id === runningScheduleId" class="schedule-item__running" role="status">
-            运行中<template v-if="currentStepLabel"> · {{ currentStepLabel }}</template>
+          <span :class="statusLabel(task).startsWith('运行中') ? 'schedule-item__running' : 'muted'" v-if="statusLabel(task)" role="status">
+            {{ statusLabel(task) }}
           </span>
           <span v-else class="muted">{{ frequency(task) }} {{ task.timeLocal }}</span>
         </div>
+        <button type="button" class="btn-ghost" :aria-label="'查看' + scheduleName(task) + '执行记录'"
+          @click="openScheduleHistory(task.id, scheduleName(task))">查看</button>
         <button type="button" class="schedule-switch" role="switch" :aria-checked="task.enabled"
           :aria-label="scheduleName(task) + '，启用定时任务'" :title="task.enabled ? '停用' : '启用'"
           :disabled="saving" @click="onToggle(task)"><span /></button>
@@ -301,7 +329,7 @@ watch(
             :disabled="saving" @click="openMenu = openMenu === task.id ? null : task.id">•••</button>
           <div v-if="openMenu === task.id" class="schedule-menu__items">
             <button type="button" @click="openEdit(task)">编辑</button>
-            <button type="button" @click="deleteTarget = task; openMenu = null">删除</button>
+            <button v-if="isWorkflow(task)" type="button" @click="deleteTarget = task; openMenu = null">删除</button>
           </div>
         </div>
       </li>
@@ -316,8 +344,8 @@ watch(
       :message="deleteTarget ? '确定删除「' + scheduleName(deleteTarget) + ' · ' + frequency(deleteTarget) + ' ' + deleteTarget.timeLocal + '」？' : ''"
       confirm-label="删除" danger :busy="saving" @confirm="onDelete" @cancel="deleteTarget = null" />
     <div v-if="editorOpen" class="schedule-editor">
-      <h4>{{ editingId ? '编辑定时任务' : '新建定时任务' }}</h4>
-      <label class="field">
+      <h4>{{ editingId === dailyScheduleId ? '编辑每日工作建议' : editingId ? '编辑定时任务' : '新建定时任务' }}</h4>
+      <label v-if="editingId !== dailyScheduleId" class="field">
         <span>产品</span>
         <select v-model="form.productId" class="text-input">
           <option v-if="!products.length" disabled value="">请先创建产品画像</option>
@@ -326,7 +354,7 @@ watch(
           </option>
         </select>
       </label>
-      <label class="field">
+      <label v-if="editingId !== dailyScheduleId" class="field">
         <span>方案</span>
         <select v-model="form.planId" class="text-input">
           <option v-for="p in plans" :key="p.id" :value="p.id">
@@ -334,7 +362,7 @@ watch(
           </option>
         </select>
       </label>
-      <label class="field">
+      <label v-if="editingId !== dailyScheduleId" class="field">
         <span>频率</span>
         <select v-model="form.recurrence" class="text-input">
           <option value="daily">每日</option>
@@ -361,7 +389,7 @@ watch(
         <button type="button" class="btn-secondary" @click="editorOpen = false">
           取消
         </button>
-        <button type="button" class="btn-primary" :disabled="saving || !form.productId || !form.planId" @click="onSave">
+        <button type="button" class="btn-primary" :disabled="saving || !form.timeLocal || (editingId !== dailyScheduleId && (!form.productId || !form.planId))" @click="onSave">
           {{ saving ? '保存中…' : '保存' }}
         </button>
       </div>
@@ -409,7 +437,7 @@ watch(
   font-size: 12px;
 }
 .schedule-list { list-style: none; margin: 10px 0 0; padding: 0; }
-.schedule-item { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border-subtle); }
+.schedule-item { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border-subtle); }
 .schedule-item__time, .schedule-item__info { display: grid; gap: 2px; }
 .schedule-item__time strong { font-size: 17px; font-variant-numeric: tabular-nums; }
 .schedule-item__time span, .schedule-item__info span { font-size: 12px; color: var(--text-secondary); }

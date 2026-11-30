@@ -991,7 +991,8 @@ export class AgentRunController {
     this.currentEmit?.({ type: 'task.changed', task: record })
   })
 
-  private readonly suggestions = new DailySuggestionRunner(getWorkspaceRoot, this.lifecycle, () => this.hooks.onSuggestionsChange?.())
+  private readonly suggestions = new DailySuggestionRunner(getWorkspaceRoot, this.lifecycle,
+    () => this.hooks.onSuggestionsChange?.(), task => this.hooks.onDailyTask?.(task))
   getDailySuggestions() { return this.suggestions.today() ?? null }
 
   isAgentOccupied() {
@@ -999,6 +1000,8 @@ export class AgentRunController {
   }
 
   ensureDailySuggestions(retry = false) { return this.suggestions.request(retry) }
+
+  withdrawScheduledSuggestions() { this.suggestions.withdrawAutomatic() }
 
   advanceDailySuggestions(workflowBusy: boolean, serviceError?: () => string | undefined) {
     this.suggestions.advance(this.getClient(), workflowBusy || this.isAgentOccupied(), serviceError)
@@ -1136,7 +1139,10 @@ export class AgentRunController {
         this.timeline = null
         this.sessionId = null
         const message = `执行技能 ${task_type}。用以下参数调用 lead-store.task_begin：${JSON.stringify(request)}。使用返回的 prepared 执行，最后调用 task_done。`
-        const reply = await this.sendFreeDialogue(message, emit, true)
+        const reply = await this.sendFreeDialogue(message, emit, true, [], session => {
+          launch.session_id = session
+          if (origin === 'schedule') emit({ type: 'task.changed', task: { ...launch } })
+        })
         if (!this.acceptedButton) throw new Error(reply.message || '会话结束前未开始任务')
       } catch (error) {
         if (!this.acceptedButton)
@@ -1144,7 +1150,6 @@ export class AgentRunController {
             type: 'task.changed',
             task: {
               ...launch,
-              session_id: this.sessionId ?? '',
               state: launchAbort.signal.aborted ? 'cancelled' : 'failed',
               revision: 1,
               finished_at: new Date().toISOString(),
@@ -1968,6 +1973,7 @@ export class AgentRunController {
     emit: AgentEventSink,
     fromButton = false,
     references: ChatReference[] = [],
+    onSessionCreated?: (id: string) => void,
   ): Promise<SendFreeDialogueResult> {
     if (!text.trim() && !references.length) return { ok: true, message: '', accepted: false }
     const client = this.getClient()
@@ -2024,6 +2030,7 @@ export class AgentRunController {
           )
         }
         this.sessionId = created.data.id
+        onSessionCreated?.(created.data.id)
         timeline.addPrefix({
           id: 'sys-session',
           kind: 'system',

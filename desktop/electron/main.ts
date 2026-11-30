@@ -232,6 +232,10 @@ import {
   shouldStartHidden,
   syncOpenAtLoginFromPrefs,
 } from './login/login-item'
+import type { DailyScheduleSettings, ScheduleContext } from '../shared/schedule'
+import type { WorkflowScheduleSaveInput } from './schedule/workflow-schedule-types'
+import { readDailySchedule, saveDailySchedule } from './schedule/daily-schedule'
+import { readScheduleHistory } from './schedule/schedule-history'
 import {
   deleteWorkflowSchedule,
   listWorkflowSchedules,
@@ -242,6 +246,7 @@ import {
   handleScheduleRunResult,
   releaseManualWorkflow,
   resetScheduleWorkspace,
+  scheduledExecution,
   scheduleRendererReady,
   tickWorkflowScheduler,
   wakeWorkflowScheduler,
@@ -450,6 +455,7 @@ function checkDailySuggestions(request: boolean, workflowBusy: boolean) {
   if (switchingWorkspace || isCleaningUp) return
   const runner = getAgentRunner()
   if (request) runner.ensureDailySuggestions()
+  else runner.withdrawScheduledSuggestions()
   runner.advanceDailySuggestions(workflowBusy, suggestionServiceError)
 }
 
@@ -1467,10 +1473,36 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle(IPC.WORKFLOW_CLAIM, () => claimManualWorkflow())
   ipcMain.handle(IPC.WORKFLOW_RELEASE, (_event, id: string) => releaseManualWorkflow(id))
-  ipcMain.handle(IPC.SCHEDULE_LIST, () => ({
-    ok: true as const,
-    schedules: listWorkflowSchedules(),
-  }))
+  ipcMain.handle(IPC.SCHEDULE_LIST, () => {
+    const root = getWorkspaceRoot()
+    let dailyState: DailyList['generation']['state'] | undefined
+    try {
+      dailyState = readDailyList(root, localDay())?.generation.state
+    } catch {
+      // A damaged list should still allow the user to disable or reschedule generation.
+      dailyState = 'failed'
+    }
+    return { ok: true, schedules: listWorkflowSchedules(root), context: { root, generation: workspaceGeneration },
+      daily: readDailySchedule(root), dailyState }
+  })
+  function checkScheduleContext(context: ScheduleContext) {
+    if (switchingWorkspace || isCleaningUp || getWorkspaceRoot() !== context?.root || context.generation !== workspaceGeneration)
+      throw new Error('工作区已切换，请重新打开定时任务')
+  }
+  ipcMain.handle(IPC.DAILY_SCHEDULE_SAVE, (event, context: ScheduleContext, settings: DailyScheduleSettings) => {
+    checkWorkspaceSender(event)
+    checkScheduleContext(context)
+    saveDailySchedule(context.root, settings)
+    tickWorkflowScheduler()
+    notifySuggestionChange()
+  })
+  ipcMain.handle(IPC.SCHEDULE_HISTORY, async (event, context: ScheduleContext, id: string, taskId?: string) => {
+    checkWorkspaceSender(event)
+    checkScheduleContext(context)
+    const history = await readScheduleHistory(context.root, id, taskId, getTaskJournal().snapshot(), runtime?.getClient())
+    checkScheduleContext(context)
+    return history
+  })
   ipcMain.handle(IPC.SCHEDULE_SAVE, (_event, input: WorkflowScheduleSaveInput) =>
     saveWorkflowSchedule(input),
   )
@@ -2379,7 +2411,13 @@ function registerIpcHandlers(): void {
     if (executionId && !ownsWorkflow(executionId)) throw new Error('该工作区的方案执行已结束')
     const parameters = node === 'draft-outreach-email' ? { mode: 'batch' as const } :
       node === 'enrich-lead-contacts' ? { verify_emails: getSettingsSnapshot().hunterVerifyEmails } : {}
-    return runner.launchButton(skills[node], { product_id: productId }, parameters, payload => emitAgentEvent(event.sender, payload), origin)
+    const schedule = scheduledExecution(executionId)
+    if ((origin === 'schedule') !== Boolean(schedule)) throw new Error('定时任务执行记录不匹配')
+    return runner.launchButton(skills[node], { product_id: productId }, parameters, payload => {
+      if (schedule && payload.type === 'task.changed' && payload.task.origin === 'schedule')
+        emitAgentEvent(event.sender, { ...payload, task: { ...payload.task, ...schedule } })
+      else emitAgentEvent(event.sender, payload)
+    }, origin)
   })
   ipcMain.handle(IPC.AGENT_CREATE_SESSION, (event) =>
     getAgentRunner().createChatSession(payload => emitAgentEvent(event.sender, payload)),
@@ -2399,7 +2437,7 @@ function registerIpcHandlers(): void {
     if (switchingWorkspace || isCleaningUp) return null
     const runner = getAgentRunner()
     if (mainWindow?.isVisible() && !mainWindow.isMinimized()) {
-      runner.ensureDailySuggestions(retry)
+      if (retry) runner.ensureDailySuggestions(true)
       tickWorkflowScheduler()
     }
     return homeList(runner.getDailySuggestions())
