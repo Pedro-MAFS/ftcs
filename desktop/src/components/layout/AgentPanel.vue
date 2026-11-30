@@ -23,7 +23,6 @@ import { filterMentionCandidates, findMentionQuery, listMentionCandidates, repla
 import {
   createCopySessionController,
   writeClipboardText,
-  type CopySessionSource,
 } from './copy-agent-session'
 
 const {
@@ -152,22 +151,19 @@ function onComposerKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) { event.preventDefault(); void onSend() }
 }
 
-function cloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T
-}
+const scheduleSession = ref<InstanceType<typeof ScheduleSession> | null>(null)
 
 function onCopySession(): void {
   if (copySession.isCopying()) return
-  const source: CopySessionSource = {
-    items: cloneJson(agentTimeline.value),
-    meta: cloneJson(agentMeta.value),
+  const source = scheduleHistoryView.value ? scheduleSession.value?.copySource : {
+    items: agentTimeline.value,
+    meta: agentMeta.value,
     skill: agentSkill.value,
     status: agentStatus.value,
-    awaiting: cloneJson(awaitingUserReply.value),
+    awaiting: awaitingUserReply.value,
     productId: activeProductId.value,
-    copiedAt: new Date(),
   }
-  void copySession.copy(source)
+  if (source) void copySession.copy({ ...source, copiedAt: new Date() })
 }
 
 async function onCreateSession(): Promise<void> {
@@ -282,8 +278,8 @@ watch(pendingPermission, (pending) => {
         <button
           type="button"
           class="btn-ghost"
-          v-if="!scheduleHistoryView"
           aria-label="复制当前会话"
+          :disabled="!!scheduleHistoryView && !scheduleSession?.copySource"
           @click="onCopySession"
         >
           复制会话
@@ -322,7 +318,7 @@ watch(pendingPermission, (pending) => {
       </div>
     </div>
 
-    <ScheduleSession v-if="scheduleHistoryView" :view="scheduleHistoryView"
+    <ScheduleSession v-if="scheduleHistoryView" ref="scheduleSession" :view="scheduleHistoryView"
       :key="JSON.stringify([scheduleHistoryView.context, scheduleHistoryView.id])" />
     <AgentTimeline v-show="!scheduleHistoryView" :items="agentTimeline" :empty-label="emptyTimelineLabel(generating)" />
 

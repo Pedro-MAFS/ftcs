@@ -1,4 +1,5 @@
 import type { AwaitingUserReply } from '../../types/electron'
+import type { TaskState } from '../../../electron/tasks/lifecycle'
 import type {
   AgentMetaItem,
   AgentSubagentStep,
@@ -38,6 +39,7 @@ export function formatSessionDownloadName(copiedAt: Date): string {
 }
 
 export const SKILL_LABELS: Record<string, string> = {
+  'generate-daily-suggestions': '生成今日工作建议',
   'extract-product-profile': '画像生成',
   'expand-keywords': '关键词扩展',
   'discover-leads': '全网搜索',
@@ -55,11 +57,18 @@ const AWAIT_FALLBACK = '这项操作需要你处理，当前无法代为回答�
 
 export type AgentRunStatus = 'idle' | 'running' | 'done' | 'error'
 
+export const SESSION_STATUS_LABELS: Record<AgentRunStatus | TaskState, string> = {
+  idle: '空闲', running: '运行中', done: '完成', error: '异常',
+  preparing: '准备中', succeeded: '已完成', partial: '部分完成',
+  cancelled: '已取消', failed: '失败', interrupted: '已中断',
+}
+
 export interface CopySessionSource {
   items: AgentTimelineItem[]
   meta: AgentMetaItem[]
   skill: string
-  status: AgentRunStatus
+  status: AgentRunStatus | TaskState
+  sessionId?: string
   awaiting: AwaitingUserReply
   productId: string
   copiedAt: Date
@@ -197,14 +206,6 @@ function statusText(status: 'running' | 'done' | 'error' | undefined): string | 
   return null
 }
 
-function runtimeLabel(status: AgentRunStatus, awaiting: AwaitingUserReply): string {
-  if (awaiting) return '任务在等你回复'
-  if (status === 'running') return '运行中'
-  if (status === 'done') return '完成'
-  if (status === 'error') return '异常'
-  return '空闲'
-}
-
 function parentSessionId(items: AgentTimelineItem[]): string | null {
   let found: string | null = null
   for (const item of items) {
@@ -310,10 +311,10 @@ function metaBlock(input: CopySessionBuildInput): string {
     `应用版本：${versionText(input.appVersion)}`,
     `复制时间：${formatCopyTimestamp(input.copiedAt)}`,
     `技能：${skillDisplayName(input.skill)}（${input.skill}）`,
-    `运行状态：${runtimeLabel(input.status, input.awaiting)}`,
+    `运行状态：${input.awaiting ? '任务在等你回复' : SESSION_STATUS_LABELS[input.status]}`,
   ]
   if (input.productId !== '') lines.push(`产品标识：${input.productId}`)
-  const sessionId = parentSessionId(input.items)
+  const sessionId = input.sessionId || parentSessionId(input.items)
   if (sessionId) lines.push(`会话：${sessionId}`)
   if (input.meta.length) {
     lines.push(
@@ -378,12 +379,10 @@ function cloneData<T>(value: T): T {
 
 function snapshotOf(source: CopySessionSource): CopySessionSource {
   return {
+    ...source,
     items: cloneData(source.items),
     meta: cloneData(source.meta),
-    skill: source.skill,
-    status: source.status,
     awaiting: cloneData(source.awaiting),
-    productId: source.productId,
     copiedAt: new Date(source.copiedAt.getTime()),
   }
 }

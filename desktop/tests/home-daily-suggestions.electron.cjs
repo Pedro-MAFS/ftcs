@@ -26,7 +26,9 @@ async function componentBundle() {
           import Home from './src/components/workflow/HomeDailySuggestions.vue'
           import Schedule from './src/components/workflow/WorkflowSchedulePanel.vue'
           import Agent from './src/components/layout/AgentPanel.vue'
+          import { useWorkspace } from './src/composables/useWorkspace'
           export function mountSchedules() {
+            useWorkspace().agentTimeline.value = [{ id: 'chat', kind: 'user', title: '你', time: '09:00', body: '自由聊天消息' }]
             createApp({render: () => h('main', [h(Schedule, {plans: []}), h(Agent)])}).mount('#root')
           }
           import Review from './src/views/EmailView.vue'
@@ -252,8 +254,9 @@ async function scheduleFlow() {
   let notify = () => {}
   const task = { task_id: 'daily-run', state: 'running', session_id: 'daily-session',
     task_type: 'generate-daily-suggestions', started_at: new Date().toISOString(), message: '正在生成' }
-  const older = { ...task, task_id: 'prior', session_id: 'prior-session' }
-  let stream, watched, stopped
+  const older = { ...task, task_id: 'prior', session_id: 'prior-session', state: 'partial' }
+  let stream, watched, stopped, copied
+  Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { copied = text } } })
   window.ftcs = {
     listWorkflowSchedules: async () => ({ ok: true, context, daily, schedules: [], dailyState: state }),
     saveWorkflowSchedule() { throw new Error('意外写入获客计划') },
@@ -267,8 +270,8 @@ async function scheduleFlow() {
     async openScheduleSession(ctx, id, taskId, token) {
       check(ctx.root === context.root && id === task.task_type, 'session belongs to this schedule')
       watched = token
-      stream({ token, items: [{ id: 'part', kind: 'assistant', title: '模型回复', time: '10:00',
-        body: taskId === task.task_id ? '检查今日工作区变化' : '上一次建议会话' }] })
+      if (taskId === task.task_id) stream({ token, items: [{ id: 'part', kind: 'assistant', title: '模型回复', time: '10:00',
+        body: '检查今日工作区变化' }] })
     },
     async closeScheduleSession(token) { stopped = token },
   }
@@ -297,14 +300,27 @@ async function scheduleFlow() {
   button(row, '查看').click(); await flush()
   check(agent.innerText.includes('检查今日工作区变化') && !draft.getClientRects().length, 'read-only sidebar history: ' + agent.innerText)
   check(agent.querySelector('.tl-item--assistant')?.innerText.includes('检查今日工作区变化'), 'shared chat timeline')
+  const copy = () => button(agent, '复制会话')
+  copy().click(); await flush()
+  check(copied.includes('检查今日工作区变化') && copied.includes('会话：daily-session') &&
+    copied.includes('运行状态：运行中') && !copied.includes('自由聊天消息'), 'copy currently viewed task')
   const prior = agent.querySelector('[aria-label=选择执行会话]')
   const previousToken = watched
   prior.value = older.task_id
   prior.dispatchEvent(new Event('change')); await flush()
-  stream({ token: previousToken, items: [] }); await flush()
+  stream({ token: previousToken, items: [{ id: 'stale', kind: 'assistant', body: '上一条执行' }] }); await flush()
+  check(copy().disabled, 'copy disabled while opening another session')
+  stream({ token: watched, items: [] }); await flush()
+  check(copy().disabled, 'copy disabled for an empty session')
+  stream({ token: watched, items: [{ id: 'older', kind: 'assistant', title: '模型回复', time: '09:00', body: '上一次建议会话' }] }); await flush()
   check(agent.innerText.includes('上一次建议会话') && stopped === previousToken, 'switch ignores late events')
+  copy().click(); await flush()
+  check(copied.includes('上一次建议会话') && copied.includes('会话：prior-session') &&
+    copied.includes('运行状态：部分完成') && !copied.includes('检查今日工作区变化'), 'copy selected historical step')
   button(agent, '返回聊天').click(); await flush()
   check(draft.value === '未发送的聊天草稿' && draft.getClientRects().length, 'return preserves the current chat draft')
+  copy().click(); await flush()
+  check(copied.includes('自由聊天消息') && !copied.includes('上一次建议会话'), 'copy restored chat')
 }
 
 app.whenReady().then(async () => {

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import type { ScheduleContext, ViewedSession } from '../../../shared/schedule'
 import type { TaskRecord } from '../../../electron/tasks/lifecycle'
-import { SKILL_LABELS } from './copy-agent-session'
+import { SESSION_STATUS_LABELS, SKILL_LABELS, type CopySessionSource } from './copy-agent-session'
 import AgentTimeline from './AgentTimeline.vue'
 
 const props = defineProps<{ view: { context: ScheduleContext; id: string; name: string } }>()
@@ -18,11 +18,18 @@ const groups = computed(() => {
   }
   return [...runs.values()]
 })
-const labels = { preparing: '准备中', running: '运行中', succeeded: '已完成', partial: '部分完成',
-  cancelled: '已取消', failed: '失败', interrupted: '已中断' }
 const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false })
-const name = (skill: string) => skill === 'generate-daily-suggestions' ? '生成今日工作建议' : SKILL_LABELS[skill] || skill
 const session = shallowRef<ViewedSession>()
+const copySource = computed<Omit<CopySessionSource, 'copiedAt'> | null>(() => {
+  const task = selected.value
+  const items = session.value?.items
+  if (!task?.session_id || !items?.length) return null
+  return {
+    items, skill: task.task_type, status: task.state, sessionId: task.session_id,
+    productId: task.scope?.product_id ?? '', meta: [], awaiting: null,
+  }
+})
+defineExpose({ copySource })
 const listError = ref('')
 const loaded = ref(false)
 let token = ''
@@ -83,10 +90,10 @@ onUnmounted(() => { revision++; close(); offSession?.(); offDaily?.(); offAgent?
     <select v-if="tasks.length > 1" v-model="filter" class="text-input" aria-label="选择执行会话">
       <option value="">跟随最近执行的步骤</option>
       <optgroup v-for="group in groups" :key="group[0].task_id" :label="time(group[0].started_at)">
-        <option v-for="task in group" :key="task.task_id" :value="task.task_id">{{ name(task.task_type) }} · {{ labels[task.state] }}</option>
+        <option v-for="task in group" :key="task.task_id" :value="task.task_id">{{ SKILL_LABELS[task.task_type] || task.task_type }} · {{ SESSION_STATUS_LABELS[task.state] }}</option>
       </optgroup>
     </select>
-    <span v-if="selected">{{ time(selected.started_at) }} · {{ labels[selected.state] }}</span>
+    <span v-if="selected">{{ time(selected.started_at) }} · {{ SESSION_STATUS_LABELS[selected.state] }}</span>
     <span v-if="listError || session?.notice" role="alert">{{ listError || session?.notice }}
       <button class="btn-ghost" @click="listError ? refresh() : open()">重试</button>
     </span>
