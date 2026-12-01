@@ -5,7 +5,7 @@ import type { OpencodeClient } from '@opencode-ai/sdk/v2'
 import { TaskLifecycle, type Begin, type Done, type TaskRecord } from '../tasks/lifecycle'
 import type { ToolIdentity } from '../tasks/bridge'
 import { claimDay, readList, recoverList, SuggestionAttempt } from './store'
-import { canRetryDailyGeneration, localDay, type SuggestionResult } from '../../shared/daily-suggestions'
+import { canAppendDailySuggestions, latestGeneration, canRetryDailyGeneration, type DailyList, localDay, type SuggestionResult } from '../../shared/daily-suggestions'
 import { checkSuggestionRead } from './files'
 
 export const suggestionSkill = 'generate-daily-suggestions'
@@ -49,29 +49,33 @@ export class DailySuggestionRunner {
     const root = this.getRoot()
     const day = localDay()
     const own = [this.pending, this.run].find(owner => owner?.attempt.root === root && owner.attempt.day === day)
-    if (own) return own.attempt.current()
+    if (own) return readList(root, day)
     return recoverList(root, day)
   }
 
-  request(retry: boolean) {
+  request(retry: boolean, appendAfter?: string) {
     const root = this.getRoot()
     const day = localDay()
     if (this.pending && (this.pending.attempt.day !== day || this.pending.attempt.root !== root))
       this.finishPending('cancelled', '排队请求的日期或工作区已改变')
-    if (retry && this.pending) this.pending.manual = true
+    if (retry && appendAfter === undefined && this.pending) this.pending.manual = true
     const existing = this.today()
-    if (existing && (!retry || !canRetryDailyGeneration(existing.generation))) return existing
+    const canStart = (list?: DailyList) => {
+      if (appendAfter !== undefined)
+        return !!list && canAppendDailySuggestions(list) && latestGeneration(list).attempt_id === appendAfter
+      return !list || (retry && canRetryDailyGeneration(list.generation))
+    }
+    if (!canStart(existing)) return existing
     const release = claimDay(root, day)
     if (!release) return readList(root, day) ?? null
     try {
       const latest = readList(root, day)
       // Another owner may have finished between our initial read and acquisition.
-      if (latest && (!retry || !canRetryDailyGeneration(latest.generation) ||
-          latest.generation.attempt_id !== existing?.generation.attempt_id)) {
+      if (!canStart(latest) || latest?.generation.attempt_id !== existing?.generation.attempt_id) {
         release()
         return latest
       }
-      const attempt = new SuggestionAttempt(root, day, retry)
+      const attempt = new SuggestionAttempt(root, day, appendAfter !== undefined ? 'append' : retry ? 'retry' : 'initial')
       let finish!: Pending['finish']
       const result = new Promise<SuggestionResult>(resolve => { finish = resolve })
       this.pending = { attempt, release, result, finish, manual: retry }
@@ -97,7 +101,7 @@ export class DailySuggestionRunner {
 
   private recordBeforeBegin(attempt: SuggestionAttempt, session: string, state: 'preparing' | 'cancelled' | 'failed', message: string) {
     if (!this.recordStartup || attempt.root !== this.getRoot()) return
-    const { generation } = attempt.current()
+    const generation = attempt.generation(attempt.current())
     this.recordStartup({
       task_id: attempt.id, session_id: session, suggestion_date: attempt.day,
       task_type: suggestionSkill, origin: 'button', scope: {}, state,
@@ -150,8 +154,10 @@ export class DailySuggestionRunner {
 
   generate(client: OpencodeClient | null, occupied: boolean, serviceError?: () => string | undefined): Promise<SuggestionResult> {
     const list = this.request(true)
-    if (list?.generation.state === 'ready') return Promise.resolve({ ok: true, list })
-    const job = [this.pending, this.run].find(owner => owner && owner.attempt.id === list?.generation.attempt_id)
+    const generation = list && latestGeneration(list)
+    if (list?.generation.state === 'ready' && generation?.state !== 'queued' && generation?.state !== 'running')
+      return Promise.resolve({ ok: true, list })
+    const job = [this.pending, this.run].find(owner => owner && owner.attempt.id === generation?.attempt_id)
     if (!job) return Promise.resolve({ ok: false, busy: true, message: '此工作区已有建议正在生成' })
     this.advance(client, occupied, serviceError)
     return job.result
@@ -226,7 +232,7 @@ export class DailySuggestionRunner {
 
   done(session: string, input: Done) {
     const run = this.requireRun(session)
-    const saved = run.attempt.current().generation.state === 'ready'
+    const saved = run.attempt.generation(run.attempt.current()).state === 'ready'
     if (!saved && (input.outcome === 'succeeded' || input.outcome === 'partial'))
       throw new Error('请先保存当日清单')
     const result: Done = saved
@@ -247,7 +253,7 @@ export class DailySuggestionRunner {
     }
     const task = this.lifecycle.current
     if (run.session && task?.session_id === run.session) {
-      if (list.generation.state === 'ready' && task.state === 'running')
+      if (run.attempt.generation(list).state === 'ready' && task.state === 'running')
         this.lifecycle.done(
           run.session,
           { task_id: task.task_id, outcome: 'succeeded', message: '今日建议已保存' },
@@ -315,7 +321,7 @@ export class DailySuggestionRunner {
               text:
                 '加载 Skill generate-daily-suggestions。调用 lead-store.task_begin，完整参数为 ' +
                 JSON.stringify(run.request) +
-                '。按 prepared 取证，通过 daily_suggestions_save 保存整份清单，然后 task_done。',
+                '。按 prepared.mode 和 Skill 取证，通过 daily_suggestions_save 提交本轮建议，然后 task_done。',
             },
           ],
         },
@@ -327,9 +333,10 @@ export class DailySuggestionRunner {
     }
     try {
       const list = this.closeAttempt(run, run.abort.signal.aborted, reason)
-      return list.generation.state === 'ready'
+      const generation = run.attempt.generation(list)
+      return generation.state === 'ready'
         ? { ok: true, list }
-        : { ok: false, message: list.generation.error || reason }
+        : { ok: false, message: generation.error || reason }
     } finally {
       if (this.run === run) this.run = undefined
       run.release()

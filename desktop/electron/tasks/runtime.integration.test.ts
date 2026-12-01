@@ -50,6 +50,7 @@ test(
     fs.symlinkSync(path.join(dir, 'data/mail/accounts', archived), path.join(inputs, 'old-mail-link'), 'junction')
     let testProduct = ''
     let suggestionTools = ''
+    let appendPath = ''
     const model = http.createServer(async (req, res) => {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -64,7 +65,16 @@ test(
       const button = text.match(/lead-store\.task_begin：(.+?)。使用返回的 prepared/)
       const daily = text.match(/完整参数为 (\{.+?\})。按 prepared/)
       if (daily) suggestionTools = JSON.stringify(replies)
-      const script = daily ? [
+      const script = daily && appendPath ? [
+        ['skill', {name: 'generate-daily-suggestions'}],
+        ['task_begin', JSON.parse(daily[1])],
+        ['read', {filePath: appendPath}],
+        ['daily_suggestions_save', {task_id: current?.task_id, outcome: 'has_items', items: [{
+          action: 'expand_keywords', title: '扩展关键词', basis: '该产品已经生成画像。',
+          target: {kind:'profile',product_id:testProduct}, evidence: [{use_target:true}],
+        }]}],
+        ['task_done', {protocol_version: 1, request_id: randomUUID(), task_id: current?.task_id, outcome: 'succeeded', message: '下一步建议已保存'}],
+      ] : daily ? [
         ['skill', {name: 'generate-daily-suggestions'}],
         ['task_begin', JSON.parse(daily[1])],
         ['read', {filePath: dir}],
@@ -328,6 +338,23 @@ test(
       const stop = observeSession(client!, dir, suggestions[0].session_id, view => { stop(); resolve(view) })
     })
     assert.ok(history.items.some(item => item.title.includes('daily_suggestions_save')), history.notice)
+    const { saveFeedback } = await import('../suggestions/store')
+    for (const item of daily.list.items) {
+      await saveFeedback(dir, { workspaceContext: { root: dir, generation: 1 }, date: daily.list.date,
+        attemptId: daily.list.generation.attempt_id, itemId: item.id }, { state: 'done' }, () => {})
+    }
+    appendPath = path.join(dir, 'data/suggestions', daily.list.date.slice(0, 7), daily.list.date + '.json')
+    const batch = runner.appendDailySuggestions(daily.list.generation.attempt_id)?.append
+    assert.equal(batch?.state, 'queued')
+    const appended = await runner.generateDailySuggestions(false)
+    assert.ok(appended.ok, JSON.stringify(appended))
+    assert.equal(appended.list.append?.attempt_id, batch?.attempt_id)
+    assert.equal(appended.list.append?.added_count, 1)
+    assert.equal(appended.list.items[2].action, 'expand_keywords')
+    assert.deepEqual(appended.list.items.slice(0, 2).map(item => [item.id, item.feedback.state]),
+      daily.list.items.map(item => [item.id, 'done']))
+    assert.match(toolText(1), /append/)
+    assert.match(toolText(2), /follow_up_lead/)
     assert.equal(runner.currentChatSessionId(), chat)
   },
 )

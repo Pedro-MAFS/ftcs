@@ -22,6 +22,7 @@ export interface DailyList {
     note?: string
     error?: string
   }
+  append?: DailyList['generation'] & { added_count?: number }
   items: Array<SuggestionInput & { id: string; feedback: Feedback }>
 }
 
@@ -34,6 +35,18 @@ export interface DailyItemRef {
   attemptId: string
   itemId: string
 }
+export type DailyAppendRef = Omit<DailyItemRef, 'itemId'>
+
+export function latestGeneration(list: DailyList) {
+  return list.append ?? list.generation
+}
+
+export function canAppendDailySuggestions(list: DailyList) {
+  return list.generation.state === 'ready' && list.generation.outcome === 'has_items' &&
+    !list.items.some(item => item.feedback.state === 'pending') &&
+    list.append?.state !== 'queued' && list.append?.state !== 'running'
+}
+
 export type FeedbackChoice = { state: 'done' } | { state: 'not_applicable'; reason?: string }
 export type DailyDestination = SuggestionInput['target'] |
   Extract<SuggestionReference, { kind: 'site_commit' }>

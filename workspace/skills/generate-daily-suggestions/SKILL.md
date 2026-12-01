@@ -55,4 +55,6 @@ description: 桌面生成「今日工作」时使用。结合工作区近期业�
 
 根据实际查到的资料表述结论。`_example` 是随工作区附带的示例；邮箱配置文件缺失表示没有当前托管邮箱，站点发布记录缺失仅表示没有查到发布记录。
 
-用 `lead-store.daily_suggestions_save` 提交整份清单，动作、页面目标和证据的字段见工具定义。有建议用 `has_items`，核实后暂无事项用 `nothing_due`，核实后仍无法确定可执行步骤时用 `insufficient_data`。收到保存回执后调用 `task_done(succeeded)`。必要记录读取失败或清单无法保存时调用 `task_done(failed)`。
+当 `prepared.mode` 为 `append` 时，用户已经处理完今日清单，正在询问下一步。先读取 `prepared.list_path` 查看今天完成的事项与不适用原因，再核实业务对象的最新状态。例如，用户标记完成「上传资料并生成画像」，要查看资料库和真实画像，判断下一步应生成画像还是扩展关键词。只提交新增建议；如果核实后暂无新的可做事项，提交空数组。
+
+用 `lead-store.daily_suggestions_save` 提交本轮建议（首次生成时为整份清单），动作、页面目标和证据的字段见工具定义。有建议用 `has_items`，核实后暂无事项用 `nothing_due`，核实后仍无法确定可执行步骤时用 `insufficient_data`。收到保存回执后调用 `task_done(succeeded)`。必要记录读取失败或清单无法保存时调用 `task_done(failed)`。

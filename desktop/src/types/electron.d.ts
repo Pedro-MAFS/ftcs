@@ -1,4 +1,4 @@
-import type { DailyItemRef, DailyHomeList, DailyDestination, FeedbackChoice } from '../../shared/daily-suggestions'
+import type { DailyAppendRef, DailyItemRef, DailyHomeList, DailyDestination, FeedbackChoice } from '../../shared/daily-suggestions'
 import type { BackgroundUpdate, CloseChoice, StartupPreferences } from '../../shared/background-preferences'
 interface CloudflareState { connected: boolean; checkFailed?: boolean; authorized?: boolean; pending?: boolean; accountId?: string; accountName?: string; accounts?: Array<{ id: string; name: string }>; message?: string }
 interface SiteSnapshot { status: 'not_created' | 'empty' | 'existing' | 'ready' | 'missing' | 'invalid' | 'error'; workspaceRoot: string; projectPath: string; message: string; dependencies: 'missing' | 'unknown' }
@@ -1173,6 +1173,7 @@ declare global {
       claimManualWorkflow: () => Promise<string>
       releaseManualWorkflow: (id: string) => Promise<void>
       ensureDailySuggestions: () => Promise<DailyHomeList | null>
+      appendDailySuggestions: (ref: DailyAppendRef) => Promise<DailyHomeList | null>
       retryDailySuggestions: () => Promise<DailyHomeList | null>
       onDailySuggestionsChanged: (handler: () => void) => () => void
       resolveDailySuggestionTarget: (ref: DailyItemRef) => Promise<DailyDestination>

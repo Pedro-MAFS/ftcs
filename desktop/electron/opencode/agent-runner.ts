@@ -863,6 +863,8 @@ export class AgentRunController {
 
   ensureDailySuggestions(retry = false) { return this.suggestions.request(retry) }
 
+  appendDailySuggestions(after: string) { return this.suggestions.request(true, after) }
+
   withdrawScheduledSuggestions() { this.suggestions.withdrawAutomatic() }
 
   advanceDailySuggestions(workflowBusy: boolean, serviceError?: () => string | undefined) {

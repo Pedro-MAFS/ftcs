@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 受理 | 从当前工作区确定根目录、本地日期和时区。读取当天清单；已成功就直接返回，已有活动请求则复用。执行须遵守智能体串行规则。 | |
 | 开始 | 创建本次专用 OpenCode 会话，绑定工作区、清单日期和 `attempt_id`。在 `task_begin` 时占用现有串行执行位，固定读取窗口，经 `prepared` 返回。用户继续看到原聊天。 | 调用 `task_begin`，使用 `task_type: "generate-daily-suggestions"`、`scope: {}`、`parameters: {}`。取得 `running`、`task_id` 以及日期、时区和读取窗口后取证。 |
-| 保存 | 收到专用 MCP 调用后校验归属、内容和引用。补齐条目 ID 与初始反馈，将整份清单和 `ready` 状态原子写入日文件，再返回保存回执。 | 筛选并排序建议，一次调用 `daily_suggestions_save`，提交整张清单。 |
+| 保存 | 收到专用 MCP 调用后校验归属、内容和引用。补齐条目 ID 与初始反馈，将整份清单和 `ready` 状态原子写入日文件，再返回保存回执。 | 筛选并排序建议，一次调用 `daily_suggestions_save`，提交本轮建议。 |
 | 收尾 | `task_done` 根据本次保存记录核对结果，发布任务结束事件并释放执行位。 | 收到保存回执后调用 `task_done(succeeded)`；随后可在聊天里简短说明结果。 |
 
 建议生成为工作区级任务。使用新增的 `workspace/skills/generate-daily-suggestions/SKILL.md`，由本次请求加载。在桌面和 MCP 的任务类型中登记该 Skill，扩展现有 `prepared` 的产品必填类型，为该任务返回工作区级上下文。任务与保存工具共用宿主提供的会话身份。实现时同步更新 lead-store 工具说明，重新打包 MCP 并升工作区模板同步版本。[任务工具定义](../../workspace/mcp-servers/lead-store/src/task-tools.ts) · [桌面任务生命周期](../../desktop/electron/tasks/lifecycle.ts)
@@ -90,6 +90,12 @@
 - **Skill** 维护工作流、数据位置与含义、建议目标。推荐取舍和排序由模型结合业务记录与用户反馈决定。
 - **lead-store 与桌面端建议模块** 共用保存参数 Schema 和目标类型定义。MCP 转发工具调用，桌面校验引用、写入日文件并生成回执。对 `site_commit` 固定使用 `repo_id`、`branch`、`commit_sha` 匹配已有发布记录。
 - **OpenCode 接入层** 负责分析会话与任务生命周期，将生成入口、权限、取消和结束事件关联到本次任务。调用方可取得当天清单、已有运行进度、忙碌或可重试错误。[现有智能体运行入口](../../desktop/electron/opencode/agent-runner.ts)
+
+### 当天继续获取建议
+
+首页在当天所有条目都已完成或标为不适用时显示「获取下一步建议」。用户点击后，桌面排队启动新的专用会话，`task_begin.prepared` 返回 `mode: "append"` 和当天清单路径。模型核实反馈与最新业务进度，调用原有的 `daily_suggestions_save` 提交本轮新增项。
+
+日文件的 `generation` 关联首份清单，`append` 记录最近一次追加的任务 ID、状态与新增数量。追加与反馈保存在同一份清单中。主进程对动作、目标及证据去重，原条目的 ID、反馈与原因保留。追加为空、失败或中断时，首页仍展示已有清单。定时任务每天只请求首次生成。
 
 ## 开发验收
 

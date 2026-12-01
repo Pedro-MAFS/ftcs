@@ -25,7 +25,7 @@ import { markExplorationRunFailed } from './exploration/exploration-writer'
 import { TaskJournal } from './tasks/journal'
 import { readList as readDailyList, readDailyItem, saveFeedback } from './suggestions/store'
 import { resolveDestination } from './suggestions/validation'
-import { localDay, type DailyItemRef, type FeedbackChoice, type DailyList } from '../shared/daily-suggestions'
+import { localDay, latestGeneration, type DailyAppendRef, type DailyItemRef, type FeedbackChoice, type DailyList } from '../shared/daily-suggestions'
 import type { TaskSkill } from './tasks/lifecycle'
 import { recipientKeyFromEmail as slotKeyForEmail } from './emails/emails-reader'
 import {
@@ -495,10 +495,11 @@ function getTaskJournal() {
     const journal = new TaskJournal(root, task => {
       if (task.task_type === 'generate-daily-suggestions' && task.suggestion_date) {
         const list = readDailyList(root, task.suggestion_date)
-        if (list?.generation.attempt_id === task.task_id && list.generation.state === 'ready') {
+        const generation = list?.append?.attempt_id === task.task_id ? list.append : list?.generation
+        if (generation?.attempt_id === task.task_id && generation.state === 'ready') {
           task.state = 'succeeded'
           task.message = '今日建议已保存'
-          task.finished_at = list.generation.finished_at
+          task.finished_at = generation.finished_at
         }
       }
       if (task.scope.product_id && task.run_id) markExplorationRunFailed(task.scope.product_id, task.run_id, task.message, root)
@@ -1498,7 +1499,8 @@ function registerIpcHandlers(): void {
     const root = getWorkspaceRoot()
     let dailyState: DailyList['generation']['state'] | undefined
     try {
-      dailyState = readDailyList(root, localDay())?.generation.state
+      const list = readDailyList(root, localDay())
+      if (list) dailyState = latestGeneration(list).state
     } catch {
       // A damaged list should still allow the user to disable or reschedule generation.
       dailyState = 'failed'
@@ -2422,7 +2424,7 @@ function registerIpcHandlers(): void {
     pendingMascotSuggestion = null
     return pending
   })
-  function checkDailyContext(ref: DailyItemRef) {
+  function checkDailyContext(ref: DailyAppendRef) {
     if (switchingWorkspace || isCleaningUp || ref?.workspaceContext?.root !== getWorkspaceRoot() ||
         ref.workspaceContext.generation !== workspaceGeneration)
       throw new Error('工作区已改变，请刷新今日工作')
@@ -2438,6 +2440,15 @@ function registerIpcHandlers(): void {
   }
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_ENSURE, () => requestFromHome(false))
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_RETRY, () => requestFromHome(true))
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_APPEND, (event, ref: DailyAppendRef) => {
+    checkWorkspaceSender(event)
+    checkDailyContext(ref)
+    if (ref.date !== localDay() || !ref.attemptId) throw new Error('今日清单已改变，请刷新')
+    const runner = getAgentRunner()
+    runner.appendDailySuggestions(ref.attemptId)
+    tickWorkflowScheduler()
+    return homeList(runner.getDailySuggestions())
+  })
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_GET, () => switchingWorkspace ? null : homeList(getAgentRunner().getDailySuggestions()))
   ipcMain.handle(IPC.DAILY_SUGGESTIONS_RESOLVE, async (event, ref: DailyItemRef) => {
     checkWorkspaceSender(event)

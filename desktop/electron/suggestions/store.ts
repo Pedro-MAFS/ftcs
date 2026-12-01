@@ -9,7 +9,7 @@ import {
   suggestionItem,
 } from '../../../workspace/mcp-servers/lead-store/src/daily-suggestions'
 
-import { canRetryDailyGeneration, localDay, type DailyList, type DailyItemRef, type FeedbackChoice } from '../../shared/daily-suggestions'
+import { canAppendDailySuggestions, latestGeneration, canRetryDailyGeneration, localDay, type DailyList, type DailyItemRef, type FeedbackChoice } from '../../shared/daily-suggestions'
 
 function filename(root: string, day: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error('清单日期无效')
@@ -120,13 +120,13 @@ export async function saveFeedback(root: string, ref: DailyItemRef, choice: Feed
 
 export function recoverList(root: string, day: string) {
   const current = readList(root, day)
-  if (!current || !['queued', 'running'].includes(current.generation.state)) return current
+  if (!current || !['queued', 'running'].includes(latestGeneration(current).state)) return current
   const release = claimDay(root, day)
   if (!release) return current
   try {
     const list = readList(root, day)
-    if (list && ['queued', 'running'].includes(list.generation.state)) {
-      Object.assign(list.generation, {
+    if (list && ['queued', 'running'].includes(latestGeneration(list).state)) {
+      Object.assign(latestGeneration(list), {
         state: 'failed',
         error: '上次建议生成中断，可以重试',
         finished_at: new Date().toISOString(),
@@ -169,50 +169,69 @@ export function* previousLists(root: string, today: string) {
 
 export class SuggestionAttempt {
   readonly id = randomUUID()
+  private saved?: DailyList
   constructor(
     readonly root: string,
     readonly day: string,
-    retry = false,
+    readonly mode: 'initial' | 'retry' | 'append' = 'initial',
   ) {
-    const generation = readList(root, day)?.generation
-    if (generation?.state === 'ready' && !(retry && canRetryDailyGeneration(generation)))
+    const existing = readList(root, day)
+    const queued = { attempt_id: this.id, state: 'queued' as const, requested_at: new Date().toISOString() }
+    if (this.mode === 'append') {
+      if (!existing || !canAppendDailySuggestions(existing)) throw new Error('请先处理当天清单中的待办')
+      existing.append = queued
+      save(filename(root, day), existing)
+      return
+    }
+    const generation = existing?.generation
+    if (generation?.state === 'ready' && !(this.mode === 'retry' && canRetryDailyGeneration(generation)))
       throw new Error('当天已有清单')
     save(filename(root, day), {
       v: 1,
       date: day,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      generation: { attempt_id: this.id, state: 'queued', requested_at: new Date().toISOString() },
+      generation: queued,
       items: [],
     })
   }
 
+  generation(list: DailyList) {
+    return this.mode === 'append' ? list.append! : list.generation
+  }
+
   current(): DailyList {
     const list = readList(this.root, this.day)
-    if (!list || list.generation.attempt_id !== this.id) throw new Error('建议生成请求已被替换')
+    if (!list || this.generation(list)?.attempt_id !== this.id) {
+      // A newer batch can start after save releases the lock but before task_done.
+      if (this.saved) return this.saved
+      throw new Error('建议生成请求已被替换')
+    }
     return list
   }
 
   withdraw() {
-    if (this.current().generation.state !== 'queued') throw new Error('只能撤回排队中的请求')
+    if (this.mode === 'append' || this.current().generation.state !== 'queued') throw new Error('只能撤回排队中的请求')
     fs.unlinkSync(filename(this.root, this.day))
   }
 
   begin() {
     const list = this.current()
-    if (list.generation.state !== 'queued') throw new Error('建议任务已开始或结束')
-    const first = previousLists(this.root, this.day).next().value
+    if (this.generation(list).state !== 'queued') throw new Error('建议任务已开始或结束')
+    const previous = this.mode === 'append' ? list : previousLists(this.root, this.day).next().value
     const through = new Date().toISOString()
-    Object.assign(list.generation, {
+    Object.assign(this.generation(list), {
       state: 'running',
       started_at: through,
       coverage_through: through,
-      coverage_from: first?.generation.coverage_through ?? null,
+      coverage_from: previous?.generation.coverage_through ?? null,
     })
     save(filename(this.root, this.day), list)
     return {
       date: this.day,
       timezone: list.timezone,
-      coverage_from: list.generation.coverage_from,
+      mode: this.mode === 'append' ? 'append' : 'initial',
+      list_path: 'data/suggestions/' + this.day.slice(0, 7) + '/' + this.day + '.json',
+      coverage_from: this.generation(list).coverage_from,
       coverage_through: through,
     }
   }
@@ -220,41 +239,49 @@ export class SuggestionAttempt {
   async submit(input: unknown, guard: () => void) {
     const data = saveSuggestionsInput.parse(input)
     guard()
-    let list = this.current()
     const receipt = (saved: DailyList, already_saved: boolean) => ({
       ok: true,
       date: this.day,
       item_count: saved.items.length,
+      ...(this.mode === 'append' && { added_count: saved.append?.added_count }),
       already_saved,
     })
-    if (list.generation.state === 'ready') return receipt(list, true)
-    if (list.generation.state !== 'running') throw new Error('建议任务已结束')
+    if (this.saved) return receipt(this.saved, true)
+    let list = this.current()
+    if (this.generation(list).state === 'ready') return receipt(list, true)
+    if (this.generation(list).state !== 'running') throw new Error('建议任务已结束')
     if (!suggestionsOutcomeValid(data.outcome, data.items.length)) throw new Error('建议数量与清单结论不一致')
     const items = await validateSuggestions(
       this.root,
       data.items,
       previousLists(this.root, this.day),
-      list.generation.coverage_through!,
+      this.generation(list).coverage_through!,
+      this.mode === 'append' ? list.items : [],
     )
     guard()
     list = this.current()
-    if (list.generation.state === 'ready') return receipt(list, true)
-    if (list.generation.state !== 'running') throw new Error('建议任务已结束')
-    list.items = items.map((item) => ({ ...item, id: randomUUID(), feedback: { state: 'pending' } }))
-    Object.assign(list.generation, {
+    if (this.generation(list).state === 'ready') return receipt(list, true)
+    if (this.generation(list).state !== 'running') throw new Error('建议任务已结束')
+    for (const item of items) list.items.push({ ...item, id: randomUUID(), feedback: { state: 'pending' } })
+    if (this.mode === 'append') {
+      list.append!.added_count = items.length
+      list.generation.coverage_through = list.append!.coverage_through
+    }
+    Object.assign(this.generation(list), {
       state: 'ready',
-      outcome: data.outcome,
+      outcome: items.length === 0 && data.outcome === 'has_items' ? 'nothing_due' : data.outcome,
       note: data.note,
       finished_at: new Date().toISOString(),
     })
     save(filename(this.root, this.day), list)
+    this.saved = list
     return receipt(list, false)
   }
 
   finish(state: 'failed' | 'cancelled', message: string) {
     const list = this.current()
-    if (list.generation.state !== 'running' && list.generation.state !== 'queued') return list
-    Object.assign(list.generation, {
+    if (this.generation(list).state !== 'running' && this.generation(list).state !== 'queued') return list
+    Object.assign(this.generation(list), {
       state,
       finished_at: new Date().toISOString(),
       error: message.slice(0, 500),

@@ -536,6 +536,8 @@ const api = {
     void take()
     return () => { subscribed = false; ipcRenderer.removeListener(IPC.DAILY_SUGGESTIONS_OPEN, take) }
   },
+  appendDailySuggestions: (ref: import('../shared/daily-suggestions').DailyAppendRef) =>
+    ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_APPEND, ref),
   retryDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_RETRY),
   onDailySuggestionsChanged: (handler: () => void) => {
     const listener = () => handler()

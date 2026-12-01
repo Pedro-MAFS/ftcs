@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
-import { canRetryDailyGeneration, localDay, type DailyHomeList, type DailyItemRef, type FeedbackChoice } from '../../../shared/daily-suggestions'
+import { canAppendDailySuggestions, latestGeneration, canRetryDailyGeneration, localDay, type DailyHomeList, type DailyItemRef, type FeedbackChoice } from '../../../shared/daily-suggestions'
 import { showToast } from '../../composables/useToast'
 import ConfirmDialog from '../shared/ConfirmDialog.vue'
 import { useDailySuggestionNavigation } from './daily-navigation'
@@ -97,6 +97,14 @@ const work = computed(() => {
 
 const status = computed(() => {
   if (readError.value) return '读取今日建议失败'
+  const batch = list.value?.append
+  if (batch) {
+    if (batch.state === 'queued') return '下一步建议已排队，等待智能体空闲'
+    if (batch.state === 'running') return '正在获取下一步建议…'
+    if (batch.state === 'failed') return '获取下一步建议失败'
+    if (batch.state === 'cancelled') return '已取消获取下一步建议'
+    if (batch.state === 'ready' && batch.added_count === 0) return '暂时没有新的建议'
+  }
   switch (generation.value?.state) {
     case 'queued': return '已排队，等待智能体空闲'
     case 'running': return '正在生成今日建议…'
@@ -110,9 +118,11 @@ const status = computed(() => {
   }
 })
 
+const canAppend = computed(() => !!list.value && canAppendDailySuggestions(list.value))
 const canRetry = computed(() => canRetryDailyGeneration(generation.value))
 const detail = computed(() => {
-  const message = readError.value || (generation.value?.state === 'ready' ? generation.value.note : generation.value?.error)
+  const latest = list.value && latestGeneration(list.value)
+  const message = readError.value || (latest?.state === 'ready' ? latest.note : latest?.error)
   return message?.trim() === status.value ? '' : message?.trim()
 })
 
@@ -121,7 +131,7 @@ let revision = 0
 let unsubscribe: (() => void) | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 
-async function refresh(mode: 'ensure' | 'read' | 'retry' = 'ensure') {
+async function refresh(mode: 'ensure' | 'read' | 'retry' | 'append' = 'ensure') {
   if (!active || document.visibilityState === 'hidden') return
   const version = ++revision
   today.value = localDay()
@@ -132,7 +142,13 @@ async function refresh(mode: 'ensure' | 'read' | 'retry' = 'ensure') {
     let current: DailyHomeList | null
     if (mode === 'read') current = await ftcs.getDailySuggestions()
     else if (mode === 'retry') current = await ftcs.retryDailySuggestions()
-    else current = await ftcs.ensureDailySuggestions()
+    else if (mode === 'append') {
+      const day = list.value
+      if (!day || !canAppendDailySuggestions(day)) return
+      current = await ftcs.appendDailySuggestions({
+        date: day.date, attemptId: latestGeneration(day).attempt_id, workspaceContext: { ...day.workspaceContext },
+      })
+    } else current = await ftcs.ensureDailySuggestions()
     if (version !== revision) return
     today.value = localDay()
     loaded.value = true
@@ -140,6 +156,10 @@ async function refresh(mode: 'ensure' | 'read' | 'retry' = 'ensure') {
     readError.value = ''
   } catch (err) {
     if (version === revision) {
+      if (mode === 'append') {
+        showToast(errorText(err))
+        return
+      }
       list.value = null
       const message = err instanceof Error ? err.message : String(err ?? '')
       readError.value = message.replace(/^Error invoking remote method '[^']+': Error: /, '').trim() || '读取今日建议失败'
@@ -148,10 +168,10 @@ async function refresh(mode: 'ensure' | 'read' | 'retry' = 'ensure') {
 }
 
 function onVisible() { void refresh() }
-async function retry() {
+async function requestGeneration(mode: 'retry' | 'append') {
   if (retrying.value) return
   retrying.value = true
-  try { await refresh(readError.value ? 'read' : 'retry') } finally { retrying.value = false }
+  try { await refresh(readError.value ? 'read' : mode) } finally { retrying.value = false }
 }
 
 function scheduleRefresh() {
@@ -197,6 +217,7 @@ onUnmounted(stop)
         <time :datetime="date">{{ dateLabel }}</time>
       </div>
       <span class="daily-progress" role="status">{{ work?.progress }}</span>
+      <button v-if="canAppend" class="btn-secondary" type="button" :disabled="retrying" @click="requestGeneration('append')">获取下一步建议</button>
     </header>
 
     <div v-if="status" class="daily-status">
@@ -204,7 +225,7 @@ onUnmounted(stop)
         <p>{{ status }}</p>
         <p v-if="detail" class="daily-status__detail">{{ detail }}</p>
       </div>
-      <button v-if="readError || canRetry" class="btn-secondary" type="button" :disabled="retrying" @click="retry">
+      <button v-if="readError || canRetry" class="btn-secondary" type="button" :disabled="retrying" @click="requestGeneration('retry')">
         {{ readError ? '重新读取' : generation?.state === 'ready' ? '重新生成' : '重试' }}
       </button>
     </div>

@@ -87,6 +87,12 @@ async function exercise() {
     ensureDailySuggestions: read,
     getDailySuggestions() { reads++; return read() },
     retryDailySuggestions() { retries++; return read() },
+    appendDailySuggestions(ref) {
+      const request = structuredClone(ref)
+      check(request.workspaceContext.root === '/workspace' && request.attemptId === 'B' && request.date === day, 'append context')
+      snapshot = { ...snapshot, append: { attempt_id: 'append-B', state: 'queued' } }
+      return read()
+    },
     resolveDailySuggestionTarget: async ref => {
       if (ref.workspaceContext.root !== '/workspace' || ref.attemptId !== snapshot.generation.attempt_id || ref.date !== day)
         throw new Error('清单已更新')
@@ -106,6 +112,7 @@ async function exercise() {
   DailyHome.mount()
   await flush()
   check(text().includes('已完成 1/3') && text().includes('待处理 2 项'), 'mixed progress')
+  check(!text().includes('获取下一步建议'), 'pending work must be handled before appending')
   const date = document.querySelector('time')
   check(date.dateTime === day && date.textContent.includes('29') && date.textContent.includes('周日'), 'local calendar date')
   const titles = [...document.querySelector('.daily-rows').querySelectorAll('strong')].map(el => el.textContent)
@@ -132,6 +139,16 @@ async function exercise() {
   fresh.items[0].feedback = { state: 'done' }
   notify(); await flush()
   check(text().includes('已完成 1/1'), 'all done')
+  const appendButton = () => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '获取下一步建议')
+  appendButton().click(); await flush()
+  check(text().includes('下一步建议已排队') && !appendButton() && document.querySelector('details'), 'queued append retains history')
+  snapshot.append = { ...snapshot.append, state: 'ready', added_count: 0 }
+  notify(); await flush()
+  check(text().includes('暂时没有新的建议') && appendButton(), 'empty batch keeps history and allows another request')
+  snapshot.items = [...fresh.items, item('扩展关键词', 'pending', 'profile')]
+  snapshot.append.added_count = 1
+  notify(); await flush()
+  check(text().includes('扩展关键词') && text().includes('已完成 1/2') && !appendButton(), 'new pending item and original feedback coexist')
   for (const [outcome, label] of [['nothing_due', '今天暂无需要跟进的事项'], ['insufficient_data', '工作区资料还不足']]) {
     snapshot = { ...fresh, items: [], generation: { ...fresh.generation, outcome, note: '具体说明' } }
     notify(); await flush()

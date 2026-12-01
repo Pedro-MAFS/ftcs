@@ -117,6 +117,7 @@ export const IPC = {
   AGENT_DISCARD_REFERENCES: 'agent:discard-references',
   AGENT_CREATE_SESSION: 'agent:create-session',
   DAILY_SUGGESTIONS_ENSURE: 'suggestions:ensure',
+  DAILY_SUGGESTIONS_APPEND: 'suggestions:append',
   DAILY_SUGGESTIONS_RETRY: 'suggestions:retry',
   DAILY_SUGGESTIONS_CHANGED: 'suggestions:changed',
   WORKFLOW_CLAIM: 'workflow:claim',

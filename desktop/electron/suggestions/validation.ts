@@ -61,6 +61,11 @@ function refs(item: SuggestionInput) {
   return item.evidence.map((e) => ('ref' in e ? e.ref : item.target))
 }
 
+function repeatsEvidence(item: SuggestionInput, previous: SuggestionInput) {
+  const oldRefs = new Set(refs(previous).map(ref => JSON.stringify(ref)))
+  return refs(item).every(ref => oldRefs.has(JSON.stringify(ref)))
+}
+
 type MailRef = Extract<SuggestionReference, { kind: 'mail_message' }>
 async function findMessages(root: string, wanted: MailRef[], through?: string) {
   const rows = new Map<string, MessageRow>()
@@ -264,15 +269,18 @@ export async function validateSuggestions(
   items: SuggestionInput[],
   history: Iterable<DailyList>,
   through: string,
+  existing: SuggestionInput[] = [],
 ) {
-  const allRefs = items.flatMap((item) => [item.target, ...refs(item)])
+  const candidates = Array.from(items.entries()).filter(([, item]) => !existing.some(old =>
+    old.action === item.action && JSON.stringify(old.target) === JSON.stringify(item.target) && repeatsEvidence(item, old)))
+  const allRefs = candidates.flatMap(([, item]) => [item.target, ...refs(item)])
   const mail = await findMessages(
     root,
     allRefs.filter((r): r is MailRef => r.kind === 'mail_message'),
     through,
   )
   const unique = new Map<string, SuggestionInput>()
-  for (const [index, item] of items.entries()) {
+  for (const [index, item] of candidates) {
     const base = 'items[' + index + ']'
     if (targetKinds[item.action] !== item.target.kind)
       throw new InvalidReference(base + '.target', '业务动作与页面目标不匹配')
@@ -301,8 +309,7 @@ export async function validateSuggestions(
         if (old.feedback.state === 'pending') continue
         const item = unique.get(JSON.stringify([old.action, old.target]))
         if (!item) continue
-        const oldEvidence = new Set(refs(old).map((ref) => JSON.stringify(ref)))
-        if (refs(item).every((ref) => oldEvidence.has(JSON.stringify(ref))))
+        if (repeatsEvidence(item, old))
           throw new InvalidReference('items', '用户已完成或反馈不适用，请核对新事实或移除该项')
       }
     }

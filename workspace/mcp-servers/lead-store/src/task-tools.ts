@@ -32,7 +32,7 @@ async function call(name: string, data: unknown) {
   }
 }
 export function registerTaskTools(server: McpServer) {
-  server.tool('daily_suggestions_save', 'Save the entire daily list for the current running workspace suggestion task. A successful receipt confirms the file was saved.', { ...saveSuggestionsShape, _ticket: common._ticket }, data => call('daily_suggestions_save', data))
+  server.tool('daily_suggestions_save', 'Save the suggestions for this task. In prepared.mode=append, submit only new suggestions. A successful receipt confirms the file was saved.', { ...saveSuggestionsShape, _ticket: common._ticket }, data => call('daily_suggestions_save', data))
   for (const [name, description] of [
     ['site_status', 'Read the current FTCS website preview and build status.'],
     ['site_preview', 'Start the FTCS-managed website preview service, or return its current state.'],

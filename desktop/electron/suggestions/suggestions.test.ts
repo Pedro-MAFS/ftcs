@@ -117,6 +117,76 @@ test('only an explicit retry replaces a saved insufficient-data result', async t
   await runner.stop('测试结束')
 })
 
+test('append preserves feedback and item IDs, deduplicates submissions, and keeps the last successful scan on failure', async t => {
+  const { root, item } = fixture(t)
+  const day = localDay()
+  const submit = (attempt: SuggestionAttempt, items: unknown[]) => attempt.submit({
+    task_id: attempt.id, outcome: items.length ? 'has_items' : 'nothing_due', items,
+  }, () => {})
+  const first = new SuggestionAttempt(root, day)
+  first.begin()
+  const upload = { ...item, action: 'upload_product_materials', target: { kind: 'library' } }
+  await submit(first, [upload, item])
+  assert.throws(() => new SuggestionAttempt(root, day, 'append'), /先处理/)
+  const ref = { date: day, attemptId: first.id, workspaceContext: { root, generation: 1 } }
+  const [a, b] = first.current().items
+  await saveFeedback(root, { ...ref, itemId: a.id }, { state: 'done' }, () => {})
+  await saveFeedback(root, { ...ref, itemId: b.id }, { state: 'not_applicable', reason: '已电话回复' }, () => {})
+  const original = first.current()
+  const next = new SuggestionAttempt(root, day, 'append')
+  const prepared = next.begin()
+  assert.equal(prepared.mode, 'append')
+  assert.equal(prepared.coverage_from, original.generation.coverage_through)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, prepared.list_path), 'utf8')).items, original.items)
+  const nextItem = { ...item, action: 'manage_website', target: { kind: 'website' } }
+  const receipt = await submit(next, [upload, item, nextItem, nextItem])
+  assert.deepEqual([receipt.added_count, receipt.item_count], [1, 3])
+  assert.equal((await submit(next, [])).already_saved, true)
+  const updated = readList(root, day)!
+  assert.equal(updated.generation.attempt_id, first.id)
+  assert.deepEqual(updated.items.slice(0, 2), original.items)
+  assert.equal(updated.items[2].feedback.state, 'pending')
+  await saveFeedback(root, { ...ref, itemId: updated.items[2].id }, { state: 'done' }, () => {})
+  const none = new SuggestionAttempt(root, day, 'append')
+  none.begin()
+  assert.equal((await submit(none, [upload])).added_count, 0)
+  assert.equal(none.current().append?.outcome, 'nothing_due')
+  const before = readList(root, day)!
+  const interrupted = new SuggestionAttempt(root, day, 'append')
+  interrupted.begin()
+  const recovered = recoverList(root, day)!
+  assert.equal(recovered.append?.state, 'failed')
+  assert.deepEqual(recovered.generation, before.generation)
+  assert.deepEqual(recovered.items, before.items)
+  await assert.rejects(submit(interrupted, []), /已结束/)
+  const retry = new SuggestionAttempt(root, day, 'append')
+  retry.begin()
+  assert.equal((await submit(retry, [])).added_count, 0)
+})
+
+test('only a manual request for the displayed, fully processed batch can queue the next batch', async t => {
+  const { root, item } = fixture(t)
+  const first = new SuggestionAttempt(root, localDay())
+  first.begin()
+  await first.submit({ task_id: first.id, outcome: 'has_items', items: [item] }, () => {})
+  const runner = new DailySuggestionRunner(() => root, new TaskLifecycle(() => {}))
+  const other = new DailySuggestionRunner(() => root, new TaskLifecycle(() => {}))
+  assert.equal(runner.request(true, first.id)?.append, undefined)
+  await saveFeedback(root, { workspaceContext: { root, generation: 1 }, date: first.day, attemptId: first.id,
+    itemId: first.current().items[0].id }, { state: 'done' }, () => {})
+  assert.equal(runner.request(false)?.append, undefined)
+  const queued = runner.request(true, first.id)!.append!
+  assert.equal(queued.state, 'queued')
+  assert.equal(other.request(true, first.id)?.append?.attempt_id, queued.attempt_id)
+  runner.withdrawAutomatic()
+  assert.equal(runner.request(true, first.id)?.append?.attempt_id, queued.attempt_id)
+  await runner.stop('取消')
+  assert.equal(runner.request(true, first.id)?.append?.state, 'cancelled')
+  assert.equal(runner.request(false)?.append?.attempt_id, queued.attempt_id)
+  assert.notEqual(other.request(true, queued.attempt_id)?.append?.attempt_id, queued.attempt_id)
+  await other.stop('结束')
+})
+
 test('manual feedback survives concurrent writes, retries, conflicts and expired actions', async (t) => {
   const { root, item } = fixture(t)
   const day = localDay()
