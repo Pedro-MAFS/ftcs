@@ -2,6 +2,7 @@ import http from 'node:http'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import type { Begin, Done } from './lifecycle'
+import type { SuggestionReadScope } from '../suggestions/files'
 
 export interface ToolIdentity {
   sessionID: string
@@ -17,7 +18,7 @@ export interface TaskReceiver {
   authorize(context: ToolIdentity, args: Record<string, unknown>): string | undefined
   noteShellCall?(context: ToolIdentity, args: Record<string, unknown>): void
   noteReadCall?(context: ToolIdentity, args: Record<string, unknown>): void
-  guardSuggestionTool?(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean): boolean
+  guardSuggestionTool?(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean): { restricted: boolean; scope?: SuggestionReadScope }
   saveSuggestions?(context: ToolIdentity, args: Record<string, unknown>): Promise<unknown>
   siteTool?(context: ToolIdentity, name: string, args: Record<string, unknown>): Promise<unknown>
 }
@@ -63,8 +64,9 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
           throw new Error('无效调用上下文')
         const identity: ToolIdentity = { sessionID, callID, tool }
         if (req.url === '/guard') {
-          const restricted = receiver().guardSuggestionTool?.(identity, body.args ?? {}, body.restricted === true) ?? false
-          return reply(200, { restricted })
+          const guard = receiver().guardSuggestionTool?.(identity, body.args ?? {}, body.restricted === true)
+          if (guard?.scope && body.scopeVersion !== 1) throw new Error('请重启 FTCS 以同步工作区读取规则')
+          return reply(200, guard ?? { restricted: false })
         }
         if (tool === 'bash' || tool === 'shell') {
           receiver().noteShellCall?.(identity, body.args ?? {})

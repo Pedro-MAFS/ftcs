@@ -150,20 +150,26 @@ test('navigation resolves current object identity without reapplying generation 
   await assert.rejects(resolve('check_site_release', { kind: 'website' }, [{ ref: { ...commit, branch: 'other' } }]), /提交/)
 })
 
-test('filtered reads reject out-of-scope directories, other mailboxes and symlinks', (t) => {
-  const { root, write, folder } = fixture(t)
-  checkSuggestionRead(root, 'grep', { path: folder })
-  for (const args of [
-    { path: root },
-    { path: folder + '../../../' },
-    { path: 'data/mail/accounts/' + randomUUID() + '/messages' },
-    { path: folder, include: '../**' },
-  ])
-    assert.throws(() => checkSuggestionRead(root, 'grep', args))
-  write('private.json', {})
-  fs.symlinkSync(path.join(root, 'private.json'), path.join(root, folder, 'alias'))
-  assert.throws(() => checkSuggestionRead(root, 'glob', { path: folder, pattern: '*' }), /符号链接/)
-  assert.throws(() => checkSuggestionRead(root, 'read', { filePath: folder + 'alias' }), /符号链接/)
+test('workspace reads include the root and new directories, limit mailbox and credential access, and reject link targets', (t) => {
+  const { root, write, folder, account } = fixture(t)
+  write('new-business/inquiry.txt', '询盘')
+  write('website/.env.production', 'hidden')
+  for (const filePath of [root, '.', 'new-business/inquiry.txt', folder]) checkSuggestionRead(root, 'read', { filePath })
+  assert.equal(checkSuggestionRead(root, 'glob', { pattern: 'data/**/*.json' }).accounts?.active, account)
+  assert.equal(checkSuggestionRead(root, 'grep', { path: root, pattern: '询盘' }).path, fs.realpathSync.native(root))
+  for (const filePath of ['../outside', '.env', 'website/.env.production', 'data/mail/accounts/' + randomUUID() + '/messages']) {
+    assert.throws(() => checkSuggestionRead(root, 'read', { filePath }))
+    assert.throws(() => checkSuggestionRead(root, 'grep', { path: filePath }))
+  }
+  assert.throws(() => checkSuggestionRead(root, 'glob', { pattern: '../**' }))
+  fs.symlinkSync(path.join(root, 'website'), path.join(root, 'alias'), 'junction')
+  checkSuggestionRead(root, 'glob', { path: root, pattern: '**/*' })
+  assert.throws(() => checkSuggestionRead(root, 'read', { filePath: 'alias/.env.production' }), /符号链接/)
+  write('data/mail/workspace.json', { active_account_id: null })
+  assert.throws(() => checkSuggestionRead(root, 'read', { filePath: folder }), /当前托管邮箱/)
+  write('data/mail/workspace.json', { active_account_id: 'invalid' })
+  checkSuggestionRead(root, 'read', { filePath: root })
+  assert.equal(checkSuggestionRead(root, 'grep', {}).accounts?.active, null)
 })
 
 test('drafts, R1 exploration and site commits use their actual product, slot, round and release', async (t) => {

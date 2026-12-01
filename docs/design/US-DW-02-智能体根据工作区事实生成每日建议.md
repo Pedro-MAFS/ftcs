@@ -80,7 +80,7 @@
 | 未保存即结束 | 必需来源损坏、引用无法修正时用 `task_done(failed)`；用户在保存前取消时记为 `cancelled`。没有成功保存就调用 `task_done(succeeded)` 时，返回「请先保存当日清单」。若会话直接结束，桌面按中断处理，保留上次成功读取上界。未配置邮箱、从未建站等正常缺少的来源可以跳过。 |
 | 保存后中断 | 日文件中的 `ready` 和本轮 `attempt_id` 是提交凭据。`task_done` 只核对并结束任务，不再次写入清单。保存和取消按同一写入入口决定先后；如果保存先完成，即使随后取消、会话退出或应用重启，也保留该清单并按已提交结果收尾。 |
 
-分析会话开放 Skill、`glob`、`grep`、`read` 以及本次的 `task_begin`、`daily_suggestions_save`、`task_done`。读取范围包括业务数据、当前托管账号、历史建议和上述发布记录。会话权限禁止直接编辑文件、调用其他业务写工具、外部搜索、浏览器和交互提问；邮件正文和历史反馈只作为业务材料。实现时按本次会话核验目录、匹配结果及符号链接的实际归属。[工作区 OpenCode 配置](../../workspace/config/opencode/opencode.json)
+分析会话开放 Skill、`glob`、`grep`、`read` 以及本次的 `task_begin`、`daily_suggestions_save`、`task_done`。读取和搜索可以从当前工作区根目录开始，覆盖资料库、站点源码和新增业务目录。全文搜索与直接读取均排除凭据文件及非当前托管邮箱的内容。工具按会话校验路径，搜索跳过符号链接。业务资料仅用于分析，保存清单通过 MCP 完成。[工作区 OpenCode 配置](../../workspace/config/opencode/opencode.json)
 
 ## 实现分工
 

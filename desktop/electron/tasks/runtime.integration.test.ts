@@ -38,6 +38,16 @@ test(
       fs.rmSync(dir, { recursive: true, force: true })
     })
     fs.cpSync(path.join(workspace, 'skills/generate-daily-suggestions'), path.join(dir, 'skills/generate-daily-suggestions'), { recursive: true })
+    const active = randomUUID(), archived = randomUUID()
+    for (const account of [active, archived]) {
+      const mailbox = path.join(dir, 'data/mail/accounts', account, 'messages')
+      fs.mkdirSync(mailbox, { recursive: true })
+      fs.writeFileSync(path.join(mailbox, 'match.txt'), 'fixture-proof-' + (account === active ? 'active' : 'archived'))
+    }
+    fs.writeFileSync(path.join(dir, 'data/mail/workspace.json'), JSON.stringify({ active_account_id: active }))
+    fs.writeFileSync(path.join(dir, '.env'), 'SECRET=fixture-proof-secret')
+    fs.writeFileSync(path.join(inputs, 'match.txt'), 'fixture-proof-library')
+    fs.symlinkSync(path.join(dir, 'data/mail/accounts', archived), path.join(inputs, 'old-mail-link'), 'junction')
     let testProduct = ''
     let suggestionTools = ''
     const model = http.createServer(async (req, res) => {
@@ -57,8 +67,15 @@ test(
       const script = daily ? [
         ['skill', {name: 'generate-daily-suggestions'}],
         ['task_begin', JSON.parse(daily[1])],
-        ['read', {filePath: path.join(dir, 'config/scoring-rules.yaml')}],
+        ['read', {filePath: dir}],
+        ['glob', {pattern: 'data/**/match.txt'}],
+        ['grep', {pattern: 'fixture-proof-'}],
+        ['grep', {path: path.join(dir, 'data'), pattern: 'fixture-proof-', include: '**/match.txt'}],
+        ['read', {filePath: path.join(dir, '.env')}],
+        ['read', {filePath: path.join(dir, 'data/mail/accounts', archived, 'messages/match.txt')}],
         ['read', {filePath: path.join(dir, 'data/products', states.find(s => s.scope.product_id)?.scope.product_id || '', 'profile.json')}],
+        ['read', {filePath: path.join(dir, 'data/mail/accounts')}],
+        ['grep', {pattern: 'fixture-proof-', include: '**/.env'}],
         ['daily_suggestions_save', {task_id: current?.task_id, outcome: 'has_items', items: [{
           action: 'follow_up_lead', title: '核对 Northstar 的采购联系人', basis: '线索已评分，采购联系人尚待核对。',
           target: {kind:'lead',product_id:testProduct,lead_id:'lead_buyer'}, evidence: [{use_target:true}],
@@ -132,7 +149,7 @@ test(
                 id: 'call_' + randomUUID(),
                 type: 'function',
                 function: {
-                  name: ['skill','question','read'].includes(String(call[0])) ? call[0] : 'lead-store_' + call[0],
+                  name: ['skill','question','read','glob','grep'].includes(String(call[0])) ? call[0] : 'lead-store_' + call[0],
                   arguments: JSON.stringify(call[1]),
                 },
               },
@@ -283,8 +300,21 @@ test(
     assert.equal(daily.list.generation.outcome, 'has_items')
     assert.equal(daily.list.items[0].target.kind, 'lead')
     assert.match(suggestionTools, /先看近期变化/)
-    assert.match(suggestionTools, /业务资料范围/)
-    assert.ok(suggestionTools.includes('测试产品'), String(JSON.parse(suggestionTools)[3]?.content).slice(0,1000))
+    const toolText = (i: number) => JSON.stringify(JSON.parse(suggestionTools)[i]?.content)
+    assert.match(toolText(2), /data\//)
+    assert.match(toolText(3), /match\.txt/)
+    assert.ok(toolText(3).includes(active) && !toolText(3).includes(archived), toolText(3))
+    for (const i of [4, 5]) {
+      assert.match(toolText(i), /fixture-proof-library/)
+      assert.match(toolText(i), /fixture-proof-active/)
+      assert.doesNotMatch(toolText(i), /fixture-proof-(secret|archived)/)
+    }
+    assert.match(toolText(6), /凭据/)
+    assert.match(toolText(7), /当前托管邮箱/)
+    assert.match(toolText(8), /测试产品/)
+    assert.ok(toolText(9).includes(active) && !toolText(9).includes(archived), toolText(9))
+    assert.match(toolText(10), /No files found/)
+    assert.doesNotMatch(toolText(10), /fixture-proof-secret/)
     assert.equal(runner.currentChatSessionId(), chat)
     const suggestions = states.filter(task => task.task_type === 'generate-daily-suggestions')
     assert.deepEqual(suggestions.map(task => task.state), ['preparing','preparing','running','succeeded'])

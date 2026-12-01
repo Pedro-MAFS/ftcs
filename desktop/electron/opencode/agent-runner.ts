@@ -878,10 +878,10 @@ export class AgentRunController {
   guardSuggestionTool(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean) {
     if (!this.suggestions.owns(context.sessionID)) {
       if (restricted) throw new Error('建议会话已结束')
-      return false
+      return { restricted: false }
     }
-    this.suggestions.guard(context.sessionID, context.tool, args)
-    return true
+    const scope = this.suggestions.guard(context.sessionID, context.tool, args)
+    return { restricted: true, scope }
   }
 
   saveSuggestions(context: ToolIdentity, args: Record<string, unknown>) {

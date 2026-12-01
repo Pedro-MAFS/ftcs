@@ -180,7 +180,7 @@ export class DailySuggestionRunner {
     if (['glob', 'grep', 'read'].includes(tool)) {
       if (this.lifecycle.current?.session_id !== session || this.lifecycle.current.state !== 'running')
         throw new Error('请先开始建议任务')
-      checkSuggestionRead(run.attempt.root, tool, args)
+      return checkSuggestionRead(run.attempt.root, tool, args)
     }
   }
 
