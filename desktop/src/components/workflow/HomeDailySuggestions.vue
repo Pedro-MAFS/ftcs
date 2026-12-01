@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
-import { localDay, type DailyHomeList, type DailyItemRef, type FeedbackChoice } from '../../../shared/daily-suggestions'
+import { canRetryDailyGeneration, localDay, type DailyHomeList, type DailyItemRef, type FeedbackChoice } from '../../../shared/daily-suggestions'
 import { showToast } from '../../composables/useToast'
 import ConfirmDialog from '../shared/ConfirmDialog.vue'
 import { useDailySuggestionNavigation } from './daily-navigation'
@@ -110,9 +110,9 @@ const status = computed(() => {
   }
 })
 
-const canRetry = computed(() => generation.value?.state === 'failed' || generation.value?.state === 'cancelled')
+const canRetry = computed(() => canRetryDailyGeneration(generation.value))
 const detail = computed(() => {
-  const message = readError.value || (canRetry.value ? generation.value?.error : generation.value?.note)
+  const message = readError.value || (generation.value?.state === 'ready' ? generation.value.note : generation.value?.error)
   return message?.trim() === status.value ? '' : message?.trim()
 })
 
@@ -205,7 +205,7 @@ onUnmounted(stop)
         <p v-if="detail" class="daily-status__detail">{{ detail }}</p>
       </div>
       <button v-if="readError || canRetry" class="btn-secondary" type="button" :disabled="retrying" @click="retry">
-        {{ readError ? '重新读取' : '重试' }}
+        {{ readError ? '重新读取' : generation?.state === 'ready' ? '重新生成' : '重试' }}
       </button>
     </div>
 

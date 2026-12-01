@@ -35,8 +35,13 @@ export interface DailyItemRef {
   itemId: string
 }
 export type FeedbackChoice = { state: 'done' } | { state: 'not_applicable'; reason?: string }
-export type DailyDestination = Exclude<SuggestionInput['target'], { kind: 'website' }> |
+export type DailyDestination = SuggestionInput['target'] |
   Extract<SuggestionReference, { kind: 'site_commit' }>
+
+export function canRetryDailyGeneration(generation?: DailyList['generation']) {
+  return generation?.state === 'failed' || generation?.state === 'cancelled' ||
+    (generation?.state === 'ready' && generation.outcome === 'insufficient_data')
+}
 
 export function localDay(now = new Date()) {
   return [

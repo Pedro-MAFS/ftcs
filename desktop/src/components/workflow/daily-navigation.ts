@@ -25,7 +25,12 @@ export function useDailySuggestionNavigation() {
     const valid = (product = productBefore) => current() && request === navigationSequence && activeProductId.value === product
     const target = await window.ftcs!.resolveDailySuggestionTarget(row)
     if (!valid()) return
-    if (target.kind === 'mail_message') {
+    if (target.kind === 'library') await tabs.openPageTab('input')
+    else if (target.kind === 'mailbox') await tabs.openPageTab('mailbox')
+    else if (target.kind === 'website') {
+      pendingRelease.value = undefined
+      await tabs.openPageTab('site')
+    } else if (target.kind === 'mail_message') {
       const state = await window.ftcs!.mailbox.snapshot()
       if (!valid()) return
       if (state.active !== target.account_id || state.context.root !== row.workspaceContext.root)
@@ -47,6 +52,8 @@ export function useDailySuggestionNavigation() {
         if (!valid(target.product_id)) return
       }
       if (target.kind === 'explore') await tabs.openPageTab('explore')
+      else if (target.kind === 'profile') await tabs.openPageTab('profile')
+      else if (target.kind === 'leads') await tabs.openPageTab('leads')
       else {
         const query = { productId: target.product_id, leadId: target.lead_id, suggestion: row.itemId + '/' + request }
         if (target.kind === 'lead') await tabs.openPageTab('leads', query)

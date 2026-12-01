@@ -80,6 +80,43 @@ test('save checks references, preserves feedback on retry, and advances only a s
   assert.equal(readList(root, retry.day)?.generation.outcome, 'nothing_due')
 })
 
+test('new workspace recommendations can advance from uploading materials to generating a profile', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-daily-onboarding-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const library = { kind: 'library' } as const
+  const submit = (attempt: SuggestionAttempt, action: string, evidence: unknown[]) =>
+    attempt.submit({ task_id: attempt.id, outcome: 'has_items', items: [
+      { action, title: '下一步', basis: '已核对资料库', target: library, evidence },
+    ] }, () => {})
+  const first = new SuggestionAttempt(root, '2026-12-01')
+  first.begin()
+  assert.equal((await submit(first, 'upload_product_materials', [{ use_target: true }])).item_count, 1)
+  assert.deepEqual(await resolveDestination(root, first.current().items[0]), library)
+
+  const next = new SuggestionAttempt(root, '2026-12-02')
+  next.begin()
+  const generate = (file: string) => submit(next, 'generate_product_profile', [{ ref: { kind: 'library_source', path: file } }])
+  await assert.rejects(submit(next, 'generate_product_profile', [{ use_target: true }]), /引用/)
+  await assert.rejects(generate('../products/_example/profile.json'), /相对文件路径/)
+  await assert.rejects(generate('目录/产品介绍.pdf'))
+  const dir = path.join(root, 'data/library/files/目录')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, '产品介绍.pdf'), 'fixture')
+  assert.equal((await generate('目录/产品介绍.pdf')).item_count, 1)
+  assert.deepEqual(await resolveDestination(root, next.current().items[0]), library)
+})
+
+test('only an explicit retry replaces a saved insufficient-data result', async t => {
+  const { root } = fixture(t)
+  const attempt = new SuggestionAttempt(root, localDay())
+  attempt.begin()
+  await attempt.submit({ task_id: attempt.id, outcome: 'insufficient_data', items: [] }, () => {})
+  const runner = new DailySuggestionRunner(() => root, new TaskLifecycle(() => {}))
+  assert.equal(runner.request(false)?.generation.attempt_id, attempt.id)
+  assert.notEqual(runner.request(true)?.generation.attempt_id, attempt.id)
+  await runner.stop('测试结束')
+})
+
 test('manual feedback survives concurrent writes, retries, conflicts and expired actions', async (t) => {
   const { root, item } = fixture(t)
   const day = localDay()

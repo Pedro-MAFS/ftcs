@@ -10,22 +10,38 @@ import {
   buildMigratedDraft,
 } from '../../../workspace/mcp-servers/lead-store/src/email-draft-migrate'
 import { reviewDeliveryState } from '../../../workspace/mcp-servers/lead-store/src/outreach-binding'
+import { classifyInputFile } from '../profile/profile-inputs'
 import { readRelease } from '../site/site-publish'
 import type { MessageRow } from '../mailbox/conversations'
-import { activeMailAccount, workspacePath } from './files'
+import { activeMailAccount, checkSuggestionRead, workspacePath } from './files'
 import type { DailyDestination, DailyList } from '../../shared/daily-suggestions'
 
 export const suggestionsOutcomeValid = (outcome: string, count: number) =>
   outcome === 'has_items' ? count > 0 : ['nothing_due', 'insufficient_data'].includes(outcome) && count === 0
 
 const targetKinds = {
+  upload_product_materials: 'library',
+  generate_product_profile: 'library',
+  complete_product_profile: 'profile',
+  expand_keywords: 'profile',
+  run_social_search: 'explore',
+  run_map_search: 'explore',
+  score_leads: 'leads',
+  enrich_contacts: 'lead',
+  draft_outreach: 'lead',
+  connect_mailbox: 'mailbox',
+  manage_website: 'website',
   reply_to_mail: 'mail_message',
   follow_up_commitment: 'mail_message',
   review_outreach_draft: 'outreach_draft',
   follow_up_lead: 'lead',
   run_web_search: 'explore',
   check_site_release: 'website',
-} as const
+} as const satisfies Record<SuggestionInput['action'], SuggestionInput['target']['kind']>
+
+const searchRounds: Partial<Record<SuggestionInput['action'], string>> = {
+  run_web_search: 'R1', run_social_search: 'R2', run_map_search: 'R3',
+}
 
 export class InvalidReference extends Error {
   readonly code = 'INVALID_REFERENCE'
@@ -90,12 +106,26 @@ function verify(
   mail: Awaited<ReturnType<typeof findMessages>>,
   action?: SuggestionInput['action'],
 ) {
+  const round = action && searchRounds[action]
   if ('product_id' in ref) {
     const profile = json(root, 'data/products', ref.product_id, 'profile.json')
     if (profile.id !== ref.product_id || ['deleted', 'archived'].includes(profile.status))
       throw new Error('产品已删除、已归档或归属无效')
   }
   switch (ref.kind) {
+    case 'library_source': {
+      const parts = ref.path.split('/')
+      if (parts.some(part => !part || part === '.' || part === '..' || /[\\:\x00]/.test(part)))
+        throw new Error('请引用资料库中的相对文件路径')
+      const file = checkSuggestionRead(root, 'read', { filePath: ['data/library/files', ...parts].join('/') }).path
+      if (!fs.statSync(file).isFile()) throw new Error('请引用具体资料文件或网站书签')
+      if (action === 'generate_product_profile' && ['special', 'unknown'].includes(classifyInputFile(file)))
+        throw new Error('请选择可用于生成画像的文件或网站书签')
+      return
+    }
+    case 'mailbox':
+      if (action === 'connect_mailbox' && activeMailAccount(root)) throw new Error('工作区已连接邮箱')
+      return
     case 'mail_message': {
       const row = mail.rows.get(ref.message_id)
       if (
@@ -117,13 +147,13 @@ function verify(
       if (
         r.id !== ref.run_id ||
         r.product_id !== ref.product_id ||
-        (action === 'run_web_search' && !r.rounds?.includes('R1'))
+        (round && !r.rounds?.includes(round))
       )
         throw new Error('探索记录或实际执行渠道不匹配')
       return
     }
     case 'explore': {
-      if (action !== 'run_web_search') return
+      if (!round) return
       const dir = workspacePath(root, 'data/exploration', ref.product_id, 'runs')
       if (
         fs.existsSync(dir) &&
@@ -132,10 +162,10 @@ function verify(
           .filter((f) => f.endsWith('.json'))
           .some((name) => {
             const r = json(root, dir, name)
-            return r.status === 'running' && r.rounds?.includes('R1')
+            return r.status === 'running' && r.rounds?.includes(round)
           })
       )
-        throw new Error('该产品正在运行全网搜索')
+        throw new Error('该产品正在运行对应渠道的探索')
       return
     }
     case 'lead':
@@ -180,6 +210,7 @@ function verify(
     }
     case 'website':
     case 'site_commit': {
+      if (ref.kind === 'website' && (!action || action === 'manage_website')) return
       workspacePath(root, '.ftcs/site-release.json')
       const release = readRelease(root)
       if (ref.kind === 'website') {
@@ -207,8 +238,8 @@ function verify(
 
 export async function resolveDestination(root: string, item: SuggestionInput): Promise<DailyDestination> {
   if (targetKinds[item.action] !== item.target.kind) throw new Error('建议目标与动作不匹配')
-  const target = item.target.kind === 'website'
-    ? refs(item).find(ref => ref.kind === 'site_commit')
+  const target = item.action === 'check_site_release'
+    ? refs(item).find((ref): ref is Extract<SuggestionReference, { kind: 'site_commit' }> => ref.kind === 'site_commit')
     : item.target
   if (!target) throw new Error('缺少对应的站点发布记录')
   try {
@@ -217,7 +248,8 @@ export async function resolveDestination(root: string, item: SuggestionInput): P
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       const messages = {
-        mail_message: '原邮件已不存在', outreach_draft: '原产品、线索或草稿已不存在',
+        library: '资料库已不可用', mailbox: '邮箱已不可用', website: '站点已不可用',
+        profile: '原产品已不存在', leads: '原产品已不存在', mail_message: '原邮件已不存在', outreach_draft: '原产品、线索或草稿已不存在',
         explore: '原产品已不存在', lead: '原产品或线索已不存在', site_commit: '原发布记录已不存在',
       }
       throw new Error(messages[target.kind])
@@ -244,6 +276,8 @@ export async function validateSuggestions(
     const base = 'items[' + index + ']'
     if (targetKinds[item.action] !== item.target.kind)
       throw new InvalidReference(base + '.target', '业务动作与页面目标不匹配')
+    if (item.action === 'generate_product_profile' && !refs(item).some(ref => ref.kind === 'library_source'))
+      throw new InvalidReference(base + '.evidence', '请引用要生成画像的资料库文件或网站书签')
     if (item.action === 'check_site_release' && !refs(item).some((ref) => ref.kind === 'site_commit'))
       throw new InvalidReference(base + '.evidence', '请引用对应的站点提交')
     const check = (ref: SuggestionReference, field: string) => {

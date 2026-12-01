@@ -5,6 +5,7 @@ defineProps<{ items: DailyList['items']; busy?: Set<string>; errors?: Record<str
 defineEmits<{ open: [id: string]; done: [id: string]; skip: [id: string] }>()
 
 const pageNames = {
+  library: '资料库', profile: '产品画像', leads: '线索库', mailbox: '邮箱',
   mail_message: '邮箱',
   outreach_draft: '邮件审核',
   lead: '线索库',

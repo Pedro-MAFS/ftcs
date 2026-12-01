@@ -79,6 +79,9 @@ test(
         ['daily_suggestions_save', {task_id: current?.task_id, outcome: 'has_items', items: [{
           action: 'follow_up_lead', title: '核对 Northstar 的采购联系人', basis: '线索已评分，采购联系人尚待核对。',
           target: {kind:'lead',product_id:testProduct,lead_id:'lead_buyer'}, evidence: [{use_target:true}],
+        }, {
+          action: 'generate_product_profile', title: '用目录生成产品画像', basis: '资料库中已有产品目录。',
+          target: {kind:'library'}, evidence: [{ref:{kind:'library_source',path:'catalog.txt'}}],
         }]}],
         ['task_done', {protocol_version: 1, request_id: randomUUID(), task_id: current?.task_id, outcome: 'succeeded', message: '今日建议已保存'}],
       ] : button
@@ -299,6 +302,7 @@ test(
     assert.ok(daily.ok, JSON.stringify(daily))
     assert.equal(daily.list.generation.outcome, 'has_items')
     assert.equal(daily.list.items[0].target.kind, 'lead')
+    assert.equal(daily.list.items[1].target.kind, 'library')
     assert.match(suggestionTools, /先看近期变化/)
     const toolText = (i: number) => JSON.stringify(JSON.parse(suggestionTools)[i]?.content)
     assert.match(toolText(2), /data\//)

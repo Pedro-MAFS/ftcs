@@ -28,14 +28,34 @@ const commit = z
     commit_sha: z.string().regex(/^[0-9a-f]{40}$/i),
   })
   .strict()
-const target = z.discriminatedUnion('kind', [mail, draft, lead, explore, site])
-const ref = z.discriminatedUnion('kind', [mail, draft, lead, explore, site, run, commit])
+const library = z.object({ kind: z.literal('library') }).strict()
+const profile = z.object({ kind: z.literal('profile'), product_id: id }).strict()
+const leads = z.object({ kind: z.literal('leads'), product_id: id }).strict()
+const mailbox = z.object({ kind: z.literal('mailbox') }).strict()
+const source = z.object({
+  kind: z.literal('library_source'),
+  path: z.string().min(1).max(1024).describe('文件或网站书签相对于 data/library/files/ 的路径，使用 / 分隔'),
+}).strict()
+const pages = [mail, draft, lead, explore, site, library, profile, leads, mailbox] as const
+const target = z.discriminatedUnion('kind', [...pages])
+const ref = z.discriminatedUnion('kind', [...pages, run, commit, source])
 export type SuggestionReference = z.infer<typeof ref>
 const time = z.string().datetime({ offset: true }).optional()
 
 export const suggestionItem = z
   .object({
     action: z.enum([
+      'upload_product_materials',
+      'generate_product_profile',
+      'complete_product_profile',
+      'expand_keywords',
+      'run_social_search',
+      'run_map_search',
+      'score_leads',
+      'enrich_contacts',
+      'draft_outreach',
+      'connect_mailbox',
+      'manage_website',
       'reply_to_mail',
       'follow_up_commitment',
       'review_outreach_draft',

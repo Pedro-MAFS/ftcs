@@ -5,7 +5,7 @@ import type { OpencodeClient } from '@opencode-ai/sdk/v2'
 import { TaskLifecycle, type Begin, type Done, type TaskRecord } from '../tasks/lifecycle'
 import type { ToolIdentity } from '../tasks/bridge'
 import { claimDay, readList, recoverList, SuggestionAttempt } from './store'
-import { localDay, type SuggestionResult } from '../../shared/daily-suggestions'
+import { canRetryDailyGeneration, localDay, type SuggestionResult } from '../../shared/daily-suggestions'
 import { checkSuggestionRead } from './files'
 
 export const suggestionSkill = 'generate-daily-suggestions'
@@ -60,18 +60,18 @@ export class DailySuggestionRunner {
       this.finishPending('cancelled', '排队请求的日期或工作区已改变')
     if (retry && this.pending) this.pending.manual = true
     const existing = this.today()
-    if (existing && (!retry || !['cancelled', 'failed'].includes(existing.generation.state))) return existing
+    if (existing && (!retry || !canRetryDailyGeneration(existing.generation))) return existing
     const release = claimDay(root, day)
     if (!release) return readList(root, day) ?? null
     try {
       const latest = readList(root, day)
       // Another owner may have finished between our initial read and acquisition.
-      if (latest && (!retry || latest.generation.state === 'ready' ||
+      if (latest && (!retry || !canRetryDailyGeneration(latest.generation) ||
           latest.generation.attempt_id !== existing?.generation.attempt_id)) {
         release()
         return latest
       }
-      const attempt = new SuggestionAttempt(root, day)
+      const attempt = new SuggestionAttempt(root, day, retry)
       let finish!: Pending['finish']
       const result = new Promise<SuggestionResult>(resolve => { finish = resolve })
       this.pending = { attempt, release, result, finish, manual: retry }

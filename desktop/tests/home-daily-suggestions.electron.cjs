@@ -91,6 +91,7 @@ async function exercise() {
       if (ref.workspaceContext.root !== '/workspace' || ref.attemptId !== snapshot.generation.attempt_id || ref.date !== day)
         throw new Error('清单已更新')
       const item = snapshot.items.find(i => i.id === ref.itemId)
+      if (item.target.kind === 'library') return item.target
       if (item.id === '公司A') throw new Error('当前托管邮箱已改变')
       return { kind: 'outreach_draft', product_id: 'B', lead_id: 'buyer', recipient_key: 'owner', draft_id: 'D' }
     },
@@ -136,6 +137,12 @@ async function exercise() {
     notify(); await flush()
     check(text().includes(label) && text().includes('具体说明') && !document.querySelector('details'), outcome)
   }
+  snapshot = { ...fresh, items: [item('上传产品资料', 'pending', 'library')] }
+  notify(); await flush()
+  const libraryButton = [...document.querySelectorAll('button')].find(b => b.textContent === '去资料库')
+  libraryButton.click(); await flush()
+  check(window.opened.at(-1)?.name === 'input', 'new workspace recommendation opens the library')
+  window.opened.pop()
   for (const [state, label] of [['queued', '已排队'], ['running', '正在生成'], ['failed', '生成失败'], ['cancelled', '已取消']]) {
     snapshot = { ...fresh, items: [], generation: { state, error: '测试原因' } }
     notify(); await flush()

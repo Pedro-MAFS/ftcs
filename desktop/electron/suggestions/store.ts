@@ -9,7 +9,7 @@ import {
   suggestionItem,
 } from '../../../workspace/mcp-servers/lead-store/src/daily-suggestions'
 
-import { localDay, type DailyList, type DailyItemRef, type FeedbackChoice } from '../../shared/daily-suggestions'
+import { canRetryDailyGeneration, localDay, type DailyList, type DailyItemRef, type FeedbackChoice } from '../../shared/daily-suggestions'
 
 function filename(root: string, day: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error('清单日期无效')
@@ -172,8 +172,11 @@ export class SuggestionAttempt {
   constructor(
     readonly root: string,
     readonly day: string,
+    retry = false,
   ) {
-    if (readList(root, day)?.generation.state === 'ready') throw new Error('当天已有清单')
+    const generation = readList(root, day)?.generation
+    if (generation?.state === 'ready' && !(retry && canRetryDailyGeneration(generation)))
+      throw new Error('当天已有清单')
     save(filename(root, day), {
       v: 1,
       date: day,
