@@ -1588,6 +1588,7 @@ button:focus-visible {
   gap: 8px;
 }
 .daily-heading, .daily-status { justify-content: space-between; }
+.home-refresh { margin-inline-start: auto; }
 .home-view .daily-heading h2, .home-suggestions p { margin: 0; }
 .daily-heading .ui-icon { color: var(--accent); }
 .daily-heading time, .daily-progress, .daily-row__page {

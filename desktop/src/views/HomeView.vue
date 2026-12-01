@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onActivated, onDeactivated, onMounted } from 'vue'
+import { onActivated, onDeactivated, onMounted, ref } from 'vue'
 import { useMainViewTabs } from '../composables/useMainViewTabs'
 import { useWorkflowPlanSelection } from '../composables/useWorkflowPlanSelection'
 import HomeDailySuggestions from '../components/workflow/HomeDailySuggestions.vue'
@@ -10,6 +10,20 @@ defineOptions({ name: 'HomeView' })
 
 const tabs = useMainViewTabs()
 const { plans, loadError, reloadPlans } = useWorkflowPlanSelection()
+const dailyWork = ref<InstanceType<typeof HomeDailySuggestions> | null>(null)
+const schedulePanel = ref<InstanceType<typeof WorkflowSchedulePanel> | null>(null)
+const refreshing = ref(false)
+
+async function refreshHome() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await Promise.all([dailyWork.value?.reload(), schedulePanel.value?.reload(), reloadPlans()])
+  } finally {
+    refreshing.value = false
+  }
+}
+
 let refreshOnReturn = false
 onMounted(() => void reloadPlans())
 onDeactivated(() => { refreshOnReturn = true })
@@ -32,8 +46,13 @@ const shortcuts = [
 
 <template>
   <section class="main-pane home-view" aria-label="首页">
-    <HomeDailySuggestions />
-    <WorkflowSchedulePanel :plans="plans" />
+    <HomeDailySuggestions ref="dailyWork">
+      <button type="button" class="icon-btn home-refresh" title="刷新首页" aria-label="刷新首页"
+        :aria-busy="refreshing" :disabled="refreshing" @click="refreshHome">
+        <Icon name="refresh-cw" :size="16" />
+      </button>
+    </HomeDailySuggestions>
+    <WorkflowSchedulePanel ref="schedulePanel" :plans="plans" />
     <p v-if="loadError" role="alert">方案加载失败：{{ loadError }} <button type="button" @click="reloadPlans()">重试</button></p>
     <section aria-labelledby="home-shortcuts">
       <h2 id="home-shortcuts">快捷入口</h2>

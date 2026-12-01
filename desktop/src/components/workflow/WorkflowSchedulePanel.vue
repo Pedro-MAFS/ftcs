@@ -255,13 +255,16 @@ async function onDelete() {
 
 let removeScheduleListener: (() => void) | undefined
 let clock: number | undefined
+function reload() {
+  now.value = new Date()
+  return Promise.all([reloadSchedules(), reloadBackgroundPrefs()])
+}
+defineExpose({ reload })
 function activate() {
   if (clock !== undefined) return
-  now.value = new Date()
   clock = window.setInterval(() => { now.value = new Date() }, 30_000)
   removeScheduleListener = window.ftcs?.onDailySuggestionsChanged?.(reloadSchedules)
-  void reloadSchedules()
-  void reloadBackgroundPrefs()
+  void reload()
 }
 function deactivate() {
   window.clearInterval(clock)

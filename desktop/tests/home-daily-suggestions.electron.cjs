@@ -24,12 +24,13 @@ async function componentBundle() {
           import { createApp, h, KeepAlive } from 'vue'
           import { createMemoryHistory, createRouter, routerKey, RouterView } from 'vue-router'
           import Home from './src/components/workflow/HomeDailySuggestions.vue'
-          import Schedule from './src/components/workflow/WorkflowSchedulePanel.vue'
+          import HomePage from './src/views/HomeView.vue'
           import Agent from './src/components/layout/AgentPanel.vue'
           import { useWorkspace } from './src/composables/useWorkspace'
           export function mountSchedules() {
             useWorkspace().agentTimeline.value = [{ id: 'chat', kind: 'user', title: '你', time: '09:00', body: '自由聊天消息' }]
-            createApp({render: () => h('main', [h(Schedule, {plans: []}), h(Agent)])}).mount('#root')
+            createApp({render: () => h('main', [h(HomePage), h(Agent)])})
+              .provide(routerKey, { push: () => Promise.resolve() }).mount('#root')
           }
           import Review from './src/views/EmailView.vue'
           export async function mountReviewFlow() {
@@ -275,13 +276,20 @@ async function scheduleFlow() {
   const context = { root: '/schedule-test', generation: 1 }
   let daily = { enabled: true, timeLocal: '07:00' }
   let state
-  let notify = () => {}
+  const listeners = new Set()
+  let ensures = 0, reads = 0, finishRead
   const task = { task_id: 'daily-run', state: 'running', session_id: 'daily-session',
     task_type: 'generate-daily-suggestions', started_at: new Date().toISOString(), message: '正在生成' }
   const older = { ...task, task_id: 'prior', session_id: 'prior-session', state: 'partial' }
   let stream, watched, stopped, copied
   Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { copied = text } } })
   window.ftcs = {
+    ensureDailySuggestions: async () => { ensures++; return null },
+    getDailySuggestions: () => {
+      reads++
+      return new Promise(resolve => { finishRead = resolve })
+    },
+    listWorkflowPlans: async () => ({ ok: true, plans: [] }),
     listWorkflowSchedules: async () => ({ ok: true, context, daily, schedules: [], dailyState: state }),
     saveWorkflowSchedule() { throw new Error('意外写入获客计划') },
     saveDailySchedule: async (ctx, patch) => {
@@ -289,7 +297,7 @@ async function scheduleFlow() {
       check(savedContext.root === context.root && savedContext.generation === context.generation, 'workspace context')
       daily = settings
     },
-    onDailySuggestionsChanged(fn) { notify = fn; return () => {} },
+    onDailySuggestionsChanged(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     getScheduleHistory: async (ctx, id) => {
       check(ctx.root === context.root && id === task.task_type, 'opened the intended task')
       return [task, older]
@@ -320,8 +328,20 @@ async function scheduleFlow() {
   input.value = '16:25'; input.dispatchEvent(new Event('input'))
   button(editor, '保存').click(); await flush()
   check(daily.timeLocal === '16:25' && !daily.enabled, 'updated time survives while disabled')
-  state = 'running'; notify(); await flush()
+  state = 'running'; listeners.forEach(fn => fn()); await flush()
   check(row.innerText.includes('运行中'), 'running status is shown')
+  const refresh = document.querySelector('button[aria-label="刷新首页"]')
+  check(refresh && !refresh.disabled, 'can refresh while a task is running')
+  const priorEnsures = ensures
+  daily = { enabled: true, timeLocal: '17:30' }
+  refresh.click(); refresh.click(); await flush()
+  check(refresh.disabled && reads === 1 && row.innerText.includes('17:30'), 'one refresh reloads schedules')
+  const today = new Date()
+  const day = [today.getFullYear(), today.getMonth() + 1, today.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  finishRead({ date: day, workspaceContext: context, generation: { attempt_id: 'daily-run', state: 'running' }, items: [] })
+  await flush()
+  check(!refresh.disabled && ensures === priorEnsures && document.querySelector('.daily-status').innerText.includes('正在生成今日建议'),
+    'refresh reads the daily list without requesting generation')
   const agent = document.querySelector('.agent-panel')
   const draft = agent.querySelector('textarea')
   draft.value = '未发送的聊天草稿'; draft.dispatchEvent(new Event('input'))

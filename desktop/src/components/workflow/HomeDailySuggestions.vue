@@ -168,6 +168,7 @@ async function refresh(mode: 'ensure' | 'read' | 'retry' | 'append' = 'ensure') 
 }
 
 function onVisible() { void refresh() }
+defineExpose({ reload: () => refresh('read') })
 async function requestGeneration(mode: 'retry' | 'append') {
   if (retrying.value) return
   retrying.value = true
@@ -218,6 +219,7 @@ onUnmounted(stop)
       </div>
       <span class="daily-progress" role="status">{{ work?.progress }}</span>
       <button v-if="canAppend" class="btn-secondary" type="button" :disabled="retrying" @click="requestGeneration('append')">获取下一步建议</button>
+      <slot />
     </header>
 
     <div v-if="status" class="daily-status">
