@@ -239,6 +239,7 @@ const taskLabels = {
 }
 
 function applyTask(task: Task, fromSnapshot = false): void {
+  if (task.task_type === 'generate-daily-suggestions') return
   const prev = latestTask.value
   if (prev?.task_id === task.task_id && prev.revision >= task.revision) return
   if (fromSnapshot && prev && prev.task_id !== task.task_id) return
@@ -349,9 +350,11 @@ export function whenPipelineReady(): Promise<void> {
 export function useWorkspace() {
   ensureWorkspaceBindings()
 
-  function selectProduct(id: string): void {
+  function selectProduct(id: string): Promise<void> {
     activeProductId.value = id
-    void loadActiveProfile().then(() => refreshPipelineArtifacts())
+    return loadActiveProfile().then(() => {
+      if (activeProductId.value === id) return refreshPipelineArtifacts()
+    })
   }
 
   async function deleteProduct(id: string): Promise<{ ok: boolean; message: string }> {

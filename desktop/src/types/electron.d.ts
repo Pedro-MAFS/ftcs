@@ -1,9 +1,11 @@
+import type { DailyAppendRef, DailyItemRef, DailyHomeList, DailyDestination, FeedbackChoice } from '../../shared/daily-suggestions'
+import type { BackgroundUpdate, CloseChoice, StartupPreferences } from '../../shared/background-preferences'
 interface CloudflareState { connected: boolean; checkFailed?: boolean; authorized?: boolean; pending?: boolean; accountId?: string; accountName?: string; accounts?: Array<{ id: string; name: string }>; message?: string }
 interface SiteSnapshot { status: 'not_created' | 'empty' | 'existing' | 'ready' | 'missing' | 'invalid' | 'error'; workspaceRoot: string; projectPath: string; message: string; dependencies: 'missing' | 'unknown' }
 interface SiteRun { id: string; state: 'idle' | 'starting' | 'running' | 'address_pending' | 'stopping' | 'succeeded' | 'failed' | 'cancelled'; message: string; log: string; url?: string; startedAt?: string; finishedAt?: string; node?: string; output?: string; sourceHash?: string }
 interface SiteRuntimeSnapshot { workspaceRoot: string; sequence: number; outputDir: string | null; dependencies: 'missing' | 'unknown' | 'not_required'; install: SiteRun; preview: SiteRun; build: SiteRun }
 interface SiteSourceSnapshot { workspaceRoot: string; sequence: number; state: 'not_ready' | 'unpublished' | 'clean' | 'changed' | 'unknown'; hash?: string; message: string; watching: boolean }
-interface SiteRelease { version: 1; createdRepositories: string[]; target?: { id: number; owner: string; name: string; fullName: string; branch: string; private: boolean }; commitSha?: string; snapshotHash?: string; pending?: { target: { id: number; fullName: string; branch: string }; base: string }; pendingPages?: { accountId: string; project: string; commitSha: string }; pendingDeployment?: { accountId: string; project: string; commitSha: string; deploymentId?: string; requestedAt: string }; buildNotice?: string; cloudflare?: { accountId: string; project: string }; history?: Array<{ target: { fullName: string; branch: string }; commitSha: string; at: string }>; lastOnline?: { commitSha: string; project: string; url: string; confirmedAt: string } }
+interface SiteRelease { version: 1; createdRepositories: string[]; target?: { id: number; owner: string; name: string; fullName: string; branch: string; private: boolean }; commitSha?: string; snapshotHash?: string; pending?: { target: { id: number; fullName: string; branch: string }; base: string }; pendingPages?: { accountId: string; project: string; commitSha: string }; pendingDeployment?: { accountId: string; project: string; commitSha: string; deploymentId?: string; requestedAt: string }; buildNotice?: string; cloudflare?: { accountId: string; project: string }; history?: Array<{ target: { id: number; fullName: string; branch: string }; commitSha: string; at: string }>; lastOnline?: { commitSha: string; project: string; url: string; confirmedAt: string } }
 interface SitePublishPreview { id: string; target: { fullName: string; branch: string; private: boolean }; head: string; hash: string; files: Array<{ path: string; size: number; change: '新增' | '修改' | '未变化' }>; deleted: string[]; log: string; noChanges: boolean }
 interface PagesProject { name: string; subdomain: string; owner: string; repo: string; repoId: string; branch: string; buildCommand: string; output: string; rootDir: string; autoDeploy: boolean | null; type: string }
 interface PagesStatus { state: 'waiting' | 'building' | 'success' | 'failed' | 'skipped' | 'unknown'; message: string; deploymentId?: string; deploymentUrl?: string; productionUrl?: string; productionCurrent?: boolean }
@@ -28,33 +30,7 @@ import type {
 } from './onboarding'
 import type { UpdateCheckResult, UpdateDownloadState } from './update'
 
-export type AgentTimelineItem = {
-  id: string
-  kind: 'user' | 'system' | 'assistant' | 'reasoning' | 'tool' | 'error'
-  time: string
-  title: string
-  body: string
-  status?: 'running' | 'done' | 'error'
-  collapsed?: boolean
-  subagent?: {
-    sessionId: string
-    agent: string
-    description: string
-    current: string
-    toolCount: number
-    running: boolean
-    awaiting: boolean
-    startedAt: number
-    finishedAt?: number
-    steps: Array<{
-      id: string
-      kind: 'tool' | 'reasoning' | 'error'
-      title: string
-      body: string
-      status?: 'running' | 'done' | 'error'
-    }>
-  }
-}
+export type AgentTimelineItem = import('../../shared/agent-timeline').AgentTimelineItem
 
 export type AwaitingReplyQuestion = {
   header: string
@@ -281,6 +257,7 @@ export interface WorkflowSchedule {
   weekday?: number | null
   timeLocal: string
   lastRunAt?: string | null
+  lastDueAt?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -296,6 +273,7 @@ export interface WorkflowScheduleSaveInput {
 }
 
 export type ScheduleTriggerPayload = {
+  executionId?: string
   scheduleId: string
   productId: string
   planId: string
@@ -655,6 +633,7 @@ export interface GetEmailDraftSlotInput {
 }
 
 export interface EmailDraftSlotDetailDto {
+  draftId?: string
   version?: string
   selectedTo?: string
   outreach?: import('../../electron/mailbox/outreach-types').OutreachBinding
@@ -1067,8 +1046,6 @@ declare global {
       markBusinessGuide: (
         disposition: 'completed' | 'skipped',
       ) => Promise<BusinessGuideState>
-      peekDefaultLanding: () => Promise<{ consumed: boolean }>
-      commitDefaultLanding: () => Promise<{ consumed: true }>
       probeEnvironment: () => Promise<EnvProbeResult>
       installNode: (options?: { forceReinstall?: boolean }) => Promise<NodeInstallResult>
       onNodeInstallProgress: (handler: (progress: NodeInstallProgress) => void) => () => void
@@ -1102,10 +1079,12 @@ declare global {
         ok: boolean
         body: string
       }) => Promise<boolean>
-      listWorkflowSchedules?: () => Promise<{
-        ok: boolean
-        schedules: WorkflowSchedule[]
-      }>
+      listWorkflowSchedules?: () => Promise<import('../../shared/schedule').ScheduleList>
+      saveDailySchedule: (context: import('../../shared/schedule').ScheduleContext, settings: import('../../shared/schedule').DailyScheduleSettings) => Promise<void>
+      getScheduleHistory: (context: import('../../shared/schedule').ScheduleContext, id: string) => Promise<import('../../electron/tasks/lifecycle').TaskRecord[]>
+      openScheduleSession: (context: import('../../shared/schedule').ScheduleContext, id: string, taskId: string, token: string) => Promise<void>
+      closeScheduleSession: (token: string) => Promise<void>
+      onScheduleSession: (callback: (view: import('../../shared/schedule').SessionViewUpdate) => void) => () => void
       saveWorkflowSchedule?: (
         input: WorkflowScheduleSaveInput,
       ) => Promise<
@@ -1116,6 +1095,7 @@ declare global {
         id: string,
       ) => Promise<{ ok: true } | { ok: false; message: string }>
       markWorkflowScheduleRun?: (input: {
+        executionId?: string
         scheduleId: string
         skipped?: boolean
         ok?: boolean
@@ -1128,7 +1108,11 @@ declare global {
       ) => Promise<SettingsSaveResult & { status: AppStatus }>
       setOpenAtLogin?: (
         enabled: boolean,
-      ) => Promise<{ ok: boolean; openAtLogin: boolean }>
+      ) => Promise<{ ok: boolean; openAtLogin: boolean; message?: string }>
+      setBackgroundPreferences: (patch: BackgroundUpdate) => Promise<StartupPreferences>
+      onBackgroundPreferences: (callback: (value: StartupPreferences) => void) => () => void
+      onClosePrompt: (callback: (id: number | null) => void) => () => void
+      answerClosePrompt: (id: number, action: CloseChoice['action'], remember: boolean) => void
       setCloseToTray?: (
         enabled: boolean,
       ) => Promise<{ ok: boolean; closeToTrayEnabled: boolean }>
@@ -1166,12 +1150,8 @@ declare global {
           planName?: string | null
         }>
       }>
-      pickWorkspace: () => Promise<{
-        path: string | null
-        restarted?: boolean
-        settings?: import('./settings').SettingsSnapshot
-        status?: AppStatus
-      }>
+      pickWorkspace: () => Promise<{ path: string | null }>
+      restartInWorkspace: (dir: string) => Promise<void>
       getPathForFile: (file: File) => string
       listLibrary: (cwd?: string) => Promise<LibrarySnapshot>
       addWebsite: (url: string, cwd?: string) => Promise<LibraryMutationResult>
@@ -1188,6 +1168,17 @@ declare global {
       generateProfile: (input: ProfileGenerateInput) => Promise<ProfileGenerateResult>
       abortProfile: () => Promise<{ ok: boolean }>
       createAgentSession: () => Promise<{ ok: boolean; message: string }>
+      claimManualWorkflow: () => Promise<string>
+      releaseManualWorkflow: (id: string) => Promise<void>
+      ensureDailySuggestions: () => Promise<DailyHomeList | null>
+      appendDailySuggestions: (ref: DailyAppendRef) => Promise<DailyHomeList | null>
+      retryDailySuggestions: () => Promise<DailyHomeList | null>
+      onDailySuggestionsChanged: (handler: () => void) => () => void
+      resolveDailySuggestionTarget: (ref: DailyItemRef) => Promise<DailyDestination>
+      onOpenDailySuggestion: (handler: (ref: DailyItemRef) => void) => () => void
+      setDailySuggestionFeedback: (ref: DailyItemRef, choice: FeedbackChoice) => Promise<{ list: DailyHomeList; conflict: boolean }>
+      getDailySuggestions: () => Promise<DailyHomeList | null>
+      generateDailySuggestions: () => Promise<import('../../shared/daily-suggestions').SuggestionResult>
       currentAgentSession: () => Promise<string | null>
       pickAgentReferences: () => Promise<ChatReferenceView[]>
       addAgentReference: (input: { kind: 'library' | 'website' | 'profile'; value: string }) => Promise<ChatReferenceView>
@@ -1264,7 +1255,7 @@ declare global {
       rejectEmailDraft: (input: RejectEmailDraftInput) => Promise<RejectEmailDraftResult>
       approveEmailDraft: (input: ApproveEmailDraftInput) => Promise<ApproveEmailDraftResult>
       taskSnapshot: () => Promise<import('../../electron/tasks/lifecycle').TaskRecord[]>
-      launchWorkflowStep: (node: WorkflowNodeId, productId: string, origin: 'workflow' | 'schedule') => Promise<string>
+      launchWorkflowStep: (node: WorkflowNodeId, productId: string, origin: 'workflow' | 'schedule', executionId?: string) => Promise<string>
       onAgentEvent: (handler: (payload: AgentEventPayload) => void) => () => void
       restartSidecar: () => Promise<AppStatus>
       getSidecarLogs: () => Promise<string[]>

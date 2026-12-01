@@ -11,6 +11,7 @@ import { showToast } from '../composables/useToast'
 import { RUNTIME_NOT_READY } from '../config/user-facing'
 
 import MailConversations from '../components/mailbox/MailConversations.vue'
+import { pendingMailTarget } from '../components/mailbox/mail-navigation'
 import Icon from '../components/shared/Icon.vue'
 const route = useRoute(), router = useRouter()
 const settingsOpen = ref(false)
@@ -178,7 +179,14 @@ async function refresh() {
   const seq = ++sequence
   try {
     const next = await api?.snapshot()
-    if (seq === sequence) state.value = next
+    if (seq !== sequence) return
+    state.value = next
+    const target = pendingMailTarget.value
+    if (target?.suggestion && (next?.active !== target.account || next.context.root !== target.context.root ||
+        next.context.generation !== target.context.generation)) {
+      pendingMailTarget.value = undefined
+      showToast('当前托管邮箱已改变，请返回今日工作')
+    }
   } catch (e) {
     if (seq === sequence) error.value = String(e)
   }
@@ -191,6 +199,7 @@ function listen() {
   }
 }
 function leave() {
+  if (pendingMailTarget.value?.suggestion) pendingMailTarget.value = undefined
   gmailInviteDialog.value?.close()
   helpDialog.value?.close()
   settingsDialog.value?.close()

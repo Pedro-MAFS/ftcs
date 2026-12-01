@@ -23,6 +23,9 @@ import { openSitePreviewTab } from './browser-runtime/builtin-browser-window'
 import { clearVerifiedPreviewTargets } from './browser-runtime/cdp-filter'
 import { markExplorationRunFailed } from './exploration/exploration-writer'
 import { TaskJournal } from './tasks/journal'
+import { readList as readDailyList, readDailyItem, saveFeedback } from './suggestions/store'
+import { resolveDestination } from './suggestions/validation'
+import { localDay, latestGeneration, type DailyAppendRef, type DailyItemRef, type FeedbackChoice, type DailyList } from '../shared/daily-suggestions'
 import type { TaskSkill } from './tasks/lifecycle'
 import { recipientKeyFromEmail as slotKeyForEmail } from './emails/emails-reader'
 import {
@@ -31,9 +34,11 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  powerMonitor,
   shell,
   type BrowserWindowConstructorOptions,
 } from 'electron'
+import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadDesktopEnvFile } from './config/load-desktop-env'
@@ -78,7 +83,7 @@ import { placesOfficialKeyMemory } from './gateway/places-official-key-memory'
 import { setPlacesMcpInjection } from './opencode/places-mcp-env'
 import { writeUserPrefs, readUserPrefs } from './config/user-prefs'
 import { storedMainViewLayout, writableMainViewLayout } from './config/main-view-layout'
-import { initializeWorkspace, ensureMcpServersReady } from './config/workspace-init'
+import { initializeWorkspace } from './config/workspace-init'
 import {
   addWebsite,
   createFolder,
@@ -140,6 +145,7 @@ import {
 } from './emails/emails-reader'
 import { approveEmailDraft, rejectEmailDraft, saveEmailDraftSlot } from './emails/emails-writer'
 import {
+  modelConfigurationCheck,
   runAgentPreflight,
   type AgentPreflightKind,
 } from './preflight/agent-preflight'
@@ -180,10 +186,6 @@ import {
   getBusinessGuideState,
   markBusinessGuide,
 } from './onboarding/business-guide-service'
-import {
-  commitDefaultLanding,
-  peekDefaultLanding,
-} from './default-landing'
 import { probeEnvironment } from './onboarding/env-probe'
 import { installNodeRuntime } from './runtime/install-node-portable-service'
 import { installOpenCodeRuntime } from './runtime/install-opencode-binary-service'
@@ -212,6 +214,10 @@ import {
   installDownloadedUpdate,
   retryUpdateDownload,
 } from './update/update-download'
+import { backgroundPreferences, validBackgroundUpdate, type BackgroundUpdate } from '../shared/background-preferences'
+import { BackgroundController } from './tray/background-controller'
+import { MascotWindow } from './tray/mascot-window'
+import { ClosePrompt } from './tray/close-prompt'
 import { createAppTray, destroyAppTray, showMainWindow } from './tray/app-tray'
 import {
   applyCloseToTrayEnabled,
@@ -219,16 +225,30 @@ import {
 } from './tray/close-to-tray'
 import {
   applyOpenAtLogin,
+  currentOpenAtLogin,
   shouldStartHidden,
   syncOpenAtLoginFromPrefs,
 } from './login/login-item'
+import type { DailyScheduleSettings, ScheduleContext } from '../shared/schedule'
+import type { WorkflowScheduleSaveInput } from './schedule/workflow-schedule-types'
+import { readDailySchedule, saveDailySchedule } from './schedule/daily-schedule'
+import { observeSession } from './opencode/view-session'
+import { scheduleTasks } from './schedule/schedule-history'
 import {
   deleteWorkflowSchedule,
   listWorkflowSchedules,
   saveWorkflowSchedule,
 } from './schedule/workflow-schedules'
 import {
+  claimManualWorkflow,
   handleScheduleRunResult,
+  releaseManualWorkflow,
+  scheduledExecution,
+  scheduleRendererReady,
+  tickWorkflowScheduler,
+  wakeWorkflowScheduler,
+  workflowOccupied,
+  ownsWorkflow,
   startWorkflowScheduler,
   stopWorkflowScheduler,
 } from './schedule/workflow-scheduler'
@@ -246,6 +266,13 @@ const desktopLog = installConsoleLogging(path.join(app.getPath('userData'), 'log
 
 // 尽早加载 desktop/.env（electron-vite 不会把 FTCS_* 写入 process.env）
 loadDesktopEnvFile()
+const launchEnv = { ...process.env }
+const workspaceRestartArg = '--ftcs-workspace-restart'
+const afterWorkspaceRestart = process.argv.includes(workspaceRestartArg)
+if (afterWorkspaceRestart) {
+  const savedRoot = readUserPrefs().workspaceRoot
+  if (savedRoot) process.env.FTCS_WORKSPACE = savedRoot
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -335,10 +362,107 @@ let isCleaningUp = false
 let isQuitting = false
 /** 登录自启 / --hidden：创建后不强制 show */
 let startHidden = false
+const windowsBackground = process.platform === 'win32'
+let pendingMascotSuggestion: DailyItemRef | null = null
+const mascot = new MascotWindow({
+  open: () => showMainWindow(mainWindow),
+  hide: () => background.temporarilyHideMascot(),
+  quit: () => app.quit(),
+  suggestions: {
+    read: () => switchingWorkspace || isCleaningUp ? null : homeList(readDailyList(getWorkspaceRoot(), localDay()) ?? null),
+    open: ref => {
+      const win = mainWindow
+      if (!win || win.isDestroyed()) return
+      pendingMascotSuggestion = ref
+      showMainWindow(win)
+      if (win.webContents.isCrashed()) win.webContents.reload()
+      else win.webContents.send(IPC.DAILY_SUGGESTIONS_OPEN)
+    },
+  },
+})
+
+function syncMascot() {
+  if (!windowsBackground || !background.canShowMascot || !mainWindow || mainWindow.isDestroyed() || !backgroundPreferences(readUserPrefs()).backgroundMascotEnabled) {
+    mascot.dismiss()
+    return
+  }
+  try { mascot.show(mainWindow) }
+  catch (error) { mascot.dismiss(); console.warn('[mascot] 无法创建悬浮窗', error) }
+}
+
+function notifyBackgroundPreferences() {
+  const prefs = { ...backgroundPreferences(readUserPrefs()), openAtLogin: currentOpenAtLogin() }
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.BACKGROUND_CHANGED, prefs)
+  return prefs
+}
+
+function saveBackground(update: BackgroundUpdate) {
+  writeUserPrefs(update)
+  syncMascot()
+  return notifyBackgroundPreferences()
+}
+
+const closePrompt = new ClosePrompt()
+
+function notifyClosePrompt() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const contents = mainWindow.webContents
+  if (!contents.isDestroyed() && !contents.isCrashed()) {
+    contents.send(IPC.CLOSE_PROMPT, closePrompt.id)
+  }
+}
+
+const background = new BackgroundController({
+  closeAction: () => backgroundPreferences(readUserPrefs()).closeAction,
+  prompt: signal => {
+    showMainWindow(mainWindow)
+    if (mainWindow?.webContents.isCrashed()) mainWindow.webContents.reload()
+    return closePrompt.request(signal, notifyClosePrompt)
+  },
+  save: saveBackground,
+  enter: () => { mainWindow?.hide(); syncMascot() },
+  syncMascot,
+  quit: () => app.quit(),
+  error: () => dialog.showErrorBox('关窗操作失败', '请检查设置后重试。'),
+})
 
 async function reloadOpenCodeRuntime(): Promise<void> {
   if (!runtime) runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
-  await runtime.restart()
+  await runtime.restart().finally(wakeWorkflowScheduler)
+}
+
+let pickedWorkspace: string | null = null
+let restartWorkspace: string | null = null
+let switchingWorkspace = false
+let workspaceGeneration = 0
+
+function homeList(list: DailyList | null) {
+  return list && { ...list, workspaceContext: { root: getWorkspaceRoot(), generation: workspaceGeneration } }
+}
+
+function notifySuggestionChange() {
+  mascot.refreshSuggestions()
+  const win = mainWindow
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isCrashed())
+    win.webContents.send(IPC.DAILY_SUGGESTIONS_CHANGED)
+}
+
+function suggestionServiceError() {
+  const status = runtime?.getStatus()
+  if (status?.state === 'error') return status.error || '智能体服务启动失败'
+  if (status?.state === 'stopped') return '智能体服务已停止，启动后可重试'
+  if (status?.state === 'running') {
+    const model = modelConfigurationCheck(getSettingsSnapshot())
+    if (!model.ok) return model.detail
+  }
+}
+
+function checkDailySuggestions(request: boolean, workflowBusy: boolean) {
+  if (switchingWorkspace || isCleaningUp) return
+  const runner = getAgentRunner()
+  if (request) runner.ensureDailySuggestions()
+  else runner.withdrawScheduledSuggestions()
+  runner.advanceDailySuggestions(workflowBusy, suggestionServiceError)
 }
 
 function getAgentRunner(): AgentRunController {
@@ -349,6 +473,12 @@ function getAgentRunner(): AgentRunController {
       refreshPlaces: () => runtime ? runtime.refreshPlacesMcp() : Promise.reject(new Error('服务未就绪')),
       siteTool: (name, root, stillActive, args) => siteAgentActions.execute(name, root, stillActive, args),
       lifecycle: true,
+      onAvailabilityChange: wakeWorkflowScheduler,
+      onSuggestionsChange: () => { notifySuggestionChange(); wakeWorkflowScheduler() },
+      onDailyTask: task => {
+        emitAgentEvent(null, { type: 'task.changed', task })
+        notifySuggestionChange()
+      },
     })
   }
   return agentRunner
@@ -359,6 +489,15 @@ function getTaskJournal() {
   const root = getWorkspaceRoot()
   if (taskJournal?.root !== root) {
     const journal = new TaskJournal(root, task => {
+      if (task.task_type === 'generate-daily-suggestions' && task.suggestion_date) {
+        const list = readDailyList(root, task.suggestion_date)
+        const generation = list?.append?.attempt_id === task.task_id ? list.append : list?.generation
+        if (generation?.attempt_id === task.task_id && generation.state === 'ready') {
+          task.state = 'succeeded'
+          task.message = '今日建议已保存'
+          task.finished_at = generation.finished_at
+        }
+      }
       if (task.scope.product_id && task.run_id) markExplorationRunFailed(task.scope.product_id, task.run_id, task.message, root)
     })
     taskJournal = { root, journal }
@@ -445,9 +584,27 @@ function getWindowOptions(): BrowserWindowConstructorOptions {
   return options
 }
 
+let viewedSession: { token: string; stop: () => void } | undefined
+function closeViewedSession() {
+  viewedSession?.stop()
+  viewedSession = undefined
+}
+
 async function createWindow(): Promise<void> {
   mainWindow = allowCreatedWebContentsDuring(() => new BrowserWindow(getWindowOptions()))
   const win = mainWindow
+  function detachRenderer() {
+    if (win !== mainWindow) return
+    closeViewedSession()
+    scheduleRendererReady(false)
+  }
+  win.webContents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) detachRenderer()
+  })
+  win.webContents.on('render-process-gone', detachRenderer)
+  win.once('closed', detachRenderer)
+  win.on('show', notifySuggestionChange)
+  win.on('restore', notifySuggestionChange)
   win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     const levels = ['debug', 'info', 'warn', 'error']
     desktopLog.write('renderer', levels[level] ?? 'log', `${message} (${sourceId}:${line})`)
@@ -462,7 +619,7 @@ async function createWindow(): Promise<void> {
   let shown = false
   const showOnce = (reason: string): void => {
     if (shown || win.isDestroyed()) return
-    if (startHidden) {
+    if (startHidden || (windowsBackground && background.state !== 'foreground')) {
       shown = true
       console.log('[window] keep hidden (tray / login)', reason)
       return
@@ -498,9 +655,34 @@ async function createWindow(): Promise<void> {
     onMainWindowBackgrounded()
   })
 
+  if (windowsBackground) {
+    win.webContents.ipc.on(IPC.CLOSE_PROMPT, event => {
+      if (win === mainWindow && event.senderFrame === win.webContents.mainFrame) notifyClosePrompt()
+    })
+    win.webContents.ipc.on(IPC.CLOSE_PROMPT_REPLY, (event, id, action, remember) => {
+      if (win === mainWindow && event.senderFrame === win.webContents.mainFrame) closePrompt.reply(id, action, remember)
+    })
+    const cancelPrompt = () => closePrompt.reply(closePrompt.id, 'cancel', false)
+    win.webContents.on('render-process-gone', cancelPrompt)
+    win.once('closed', cancelPrompt)
+    win.on('hide', () => background.windowVisibilityChanged(false))
+    win.on('minimize', () => background.windowVisibilityChanged(false))
+    win.on('show', () => background.windowVisibilityChanged(!win.isMinimized()))
+    win.on('restore', () => background.windowVisibilityChanged(win.isVisible()))
+    syncMascot()
+  }
   let closingAfterSave = false
   win.on('close', (event) => {
     if (isQuitting) return
+    if (windowsBackground) {
+      event.preventDefault()
+      if (background.state === 'prompting') {
+        showMainWindow(win)
+        return
+      }
+      void background.close()
+      return
+    }
     if (isCloseToTrayEnabled()) {
       event.preventDefault()
       win.hide()
@@ -548,7 +730,7 @@ function forceWin32WindowPaint(win: BrowserWindow): void {
     setTimeout(() => {
       if (!win.isDestroyed()) {
         win.setOpacity(prev > 0 ? prev : 1)
-        win.focus()
+        if (win.isVisible() && !win.isMinimized()) win.focus()
       }
     }, 32)
   } catch (err) {
@@ -678,7 +860,7 @@ function broadcastAuthChanged(): void {
 
 function broadcastToWindows(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue
+    if (win.isDestroyed() || mascot.owns(win)) continue
     try {
       win.webContents.send(channel, payload)
     } catch {
@@ -737,24 +919,24 @@ function registerIpcHandlers(): void {
     await shell.openExternal(parsed.toString())
     return { ok: true, message: '已打开浏览器' }
   })
-  const checkMailboxSender = (e: Electron.IpcMainInvokeEvent) => {
+  const checkWorkspaceSender = (e: Electron.IpcMainInvokeEvent) => {
     if (!mainWindow || e.sender !== mainWindow.webContents || e.senderFrame !== e.sender.mainFrame)
-      throw new Error('邮箱仅允许从工作区窗口访问。')
+      throw new Error('仅允许从工作区窗口访问。')
   }
   ipcMain.handle(IPC.MAILBOX_REVIEW_SEND, (event, ctx, account, input) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.sendReview(ctx, account, input, approveForDelivery)
   })
   ipcMain.handle(IPC.MAILBOX_REVIEW_RESULT, (event, ctx, account, slot, request) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.reviewResult(ctx, account, slot, request)
   })
   ipcMain.handle(IPC.MAILBOX_TEMP_DRAFTS, (event, ctx, account) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.temporaryDrafts(ctx, account)
   })
   ipcMain.handle(IPC.MAILBOX_COMPOSER, (event, ctx, account, email, action) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     const parent = mainWindow!
     return mailbox.composer(ctx, account, email, action, async () => {
       const result = await dialog.showOpenDialog(parent, {
@@ -765,7 +947,7 @@ function registerIpcHandlers(): void {
     })
   })
   ipcMain.handle(IPC.MAILBOX_ATTACHMENT, async (event, ctx, account, message, ordinal, action) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     const parent = mainWindow!
     const { file, current } = await mailbox.attachment(ctx, account, message, ordinal)
     if (action === 'open') {
@@ -782,17 +964,17 @@ function registerIpcHandlers(): void {
     return 'saved'
   })
   ipcMain.handle(IPC.MAILBOX_MARK_READ, (event, ctx, account, contact, ids) => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.markRead(ctx, account, contact, ids)
   })
   ipcMain.handle(IPC.MAILBOX_UNREAD_COUNT, event => {
-    checkMailboxSender(event)
+    checkWorkspaceSender(event)
     return mailbox.unreadCount()
   })
-  ipcMain.handle(IPC.MAILBOX_CONVERSATIONS, (event,ctx,account) => { checkMailboxSender(event); return mailbox.conversations(ctx,account) })
-  ipcMain.handle(IPC.MAILBOX_TIMELINE, (event,ctx,account,contact,before,aroundId) => { checkMailboxSender(event); return mailbox.timeline(ctx,account,contact,before,aroundId) })
-  ipcMain.handle(IPC.MAILBOX_GET, event => { checkMailboxSender(event); return mailbox.snapshot() })
-  ipcMain.handle(IPC.MAILBOX_ACTION, (event, ctx, action) => { checkMailboxSender(event); return mailbox.act(ctx, action) })
+  ipcMain.handle(IPC.MAILBOX_CONVERSATIONS, (event,ctx,account) => { checkWorkspaceSender(event); return mailbox.conversations(ctx,account) })
+  ipcMain.handle(IPC.MAILBOX_TIMELINE, (event,ctx,account,contact,before,aroundId) => { checkWorkspaceSender(event); return mailbox.timeline(ctx,account,contact,before,aroundId) })
+  ipcMain.handle(IPC.MAILBOX_GET, event => { checkWorkspaceSender(event); return mailbox.snapshot() })
+  ipcMain.handle(IPC.MAILBOX_ACTION, (event, ctx, action) => { checkWorkspaceSender(event); return mailbox.act(ctx, action) })
   ipcMain.handle(IPC.SITE_GET, () => getSiteSnapshot(getWorkspaceRoot()))
   const currentSiteWorkspace = (expected: unknown): string => {
     const root = path.resolve(getWorkspaceRoot())
@@ -1044,7 +1226,7 @@ function registerIpcHandlers(): void {
     const result = await authLogout()
     const release = releasePlacesDiscoverRun()
     if (release.reload && runtime) {
-      await runtime.restart()
+      await runtime.restart().finally(wakeWorkflowScheduler)
     }
     broadcastAuthChanged()
     return result
@@ -1090,7 +1272,7 @@ function registerIpcHandlers(): void {
     if (!runtime) {
       runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
     }
-    await runtime.start()
+    await runtime.start().finally(wakeWorkflowScheduler)
     return {
       ok: runtime.getStatus().state === 'running',
       message:
@@ -1125,7 +1307,7 @@ function registerIpcHandlers(): void {
     if (getAgentRunner().isRunning()) {
       await getAgentRunner().abortCurrent()
     }
-    await runtime.restart()
+    await runtime.restart().finally(wakeWorkflowScheduler)
     return buildAppStatus()
   })
   ipcMain.handle(IPC.OPENCODE_GET_LOGS, () => runtime?.getLogs() ?? [])
@@ -1152,11 +1334,29 @@ function registerIpcHandlers(): void {
     const saved = writeUserPrefs({ mainViewLayout: next })
     return storedMainViewLayout(saved.mainViewLayout)
   })
-  ipcMain.handle(IPC.SETTINGS_SET_OPEN_AT_LOGIN, (_event, enabled: boolean) => {
-    applyOpenAtLogin(Boolean(enabled))
-    return { ok: true as const, openAtLogin: Boolean(enabled) }
+  function checkSettingsSender(event: Electron.IpcMainInvokeEvent) {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw new Error('请从 FTCS 主窗口修改后台设置。')
+  }
+  ipcMain.handle(IPC.SETTINGS_SET_OPEN_AT_LOGIN, (event, enabled: unknown) => {
+    checkSettingsSender(event)
+    if (typeof enabled !== 'boolean') throw new Error('无效的开机自启设置。')
+    try {
+      applyOpenAtLogin(enabled)
+      notifyBackgroundPreferences()
+      return { ok: true, openAtLogin: enabled }
+    } catch (error) {
+      return { ok: false, openAtLogin: currentOpenAtLogin(), message: error instanceof Error ? error.message : '无法更新开机自启。' }
+    }
   })
-  ipcMain.handle(IPC.SETTINGS_SET_CLOSE_TO_TRAY, (_event, enabled: boolean) => {
+  ipcMain.handle(IPC.SETTINGS_SET_BACKGROUND, (event, patch: unknown) => {
+    checkSettingsSender(event)
+    if (!windowsBackground || !validBackgroundUpdate(patch)) throw new Error('无效的后台运行设置。')
+    return saveBackground(patch)
+  })
+  ipcMain.handle(IPC.SETTINGS_SET_CLOSE_TO_TRAY, (event, enabled: boolean) => {
+    checkSettingsSender(event)
+    if (windowsBackground) throw new Error('请使用新版关闭窗口设置。')
     applyCloseToTrayEnabled(Boolean(enabled))
     return { ok: true as const, closeToTrayEnabled: Boolean(enabled) }
   })
@@ -1200,11 +1400,6 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.BUSINESS_GUIDE_MARK, (_event, disposition: 'completed' | 'skipped') =>
     markBusinessGuide(disposition),
   )
-  ipcMain.handle(IPC.DEFAULT_LANDING_PEEK, () => ({ consumed: peekDefaultLanding() }))
-  ipcMain.handle(IPC.DEFAULT_LANDING_COMMIT, () => {
-    commitDefaultLanding()
-    return { consumed: true as const }
-  })
   ipcMain.handle(
     IPC.RUNTIME_INSTALL_NODE,
     async (event, options?: { forceReinstall?: boolean }) => {
@@ -1286,10 +1481,57 @@ function registerIpcHandlers(): void {
         body: String(input?.body ?? ''),
       }),
   )
-  ipcMain.handle(IPC.SCHEDULE_LIST, () => ({
-    ok: true as const,
-    schedules: listWorkflowSchedules(),
-  }))
+  ipcMain.on(IPC.SCHEDULE_RENDERER_READY, (event, ready) => {
+    if (event.sender === mainWindow?.webContents) scheduleRendererReady(ready === true)
+  })
+  ipcMain.handle(IPC.WORKFLOW_CLAIM, () => claimManualWorkflow())
+  ipcMain.handle(IPC.WORKFLOW_RELEASE, (_event, id: string) => releaseManualWorkflow(id))
+  ipcMain.handle(IPC.SCHEDULE_LIST, () => {
+    const root = getWorkspaceRoot()
+    let dailyState: DailyList['generation']['state'] | undefined
+    try {
+      const list = readDailyList(root, localDay())
+      if (list) dailyState = latestGeneration(list).state
+    } catch {
+      // A damaged list should still allow the user to disable or reschedule generation.
+      dailyState = 'failed'
+    }
+    return { ok: true, schedules: listWorkflowSchedules(root), context: { root, generation: workspaceGeneration },
+      daily: readDailySchedule(root), dailyState }
+  })
+  function checkScheduleContext(context: ScheduleContext) {
+    if (switchingWorkspace || isCleaningUp || getWorkspaceRoot() !== context?.root || context.generation !== workspaceGeneration)
+      throw new Error('工作区已切换，请重新打开定时任务')
+  }
+  ipcMain.handle(IPC.DAILY_SCHEDULE_SAVE, (event, context: ScheduleContext, settings: DailyScheduleSettings) => {
+    checkWorkspaceSender(event)
+    checkScheduleContext(context)
+    saveDailySchedule(context.root, settings)
+    tickWorkflowScheduler()
+    notifySuggestionChange()
+  })
+  ipcMain.handle(IPC.SCHEDULE_HISTORY, (event, context: ScheduleContext, id: string) => {
+    checkWorkspaceSender(event)
+    checkScheduleContext(context)
+    return scheduleTasks(id, getTaskJournal().snapshot())
+  })
+  ipcMain.handle(IPC.SESSION_VIEW_OPEN, (event, context: ScheduleContext, id: string, taskId: string, token: string) => {
+    checkWorkspaceSender(event)
+    checkScheduleContext(context)
+    const task = scheduleTasks(id, getTaskJournal().snapshot()).find(row => row.task_id === taskId)
+    const client = runtime?.getClient()
+    if (!task?.session_id) throw new Error('这次执行没有可打开的会话')
+    if (!client) throw new Error('智能体服务尚未连接')
+    closeViewedSession()
+    viewedSession = { token, stop: observeSession(client, context.root, task.session_id, update => {
+      if (viewedSession?.token === token && workspaceGeneration === context.generation && !event.sender.isDestroyed())
+        event.sender.send(IPC.SESSION_VIEW_UPDATE, { token, ...update })
+    }) }
+  })
+  ipcMain.handle(IPC.SESSION_VIEW_CLOSE, (event, token: string) => {
+    checkWorkspaceSender(event)
+    if (viewedSession?.token === token) closeViewedSession()
+  })
   ipcMain.handle(IPC.SCHEDULE_SAVE, (_event, input: WorkflowScheduleSaveInput) =>
     saveWorkflowSchedule(input),
   )
@@ -1300,12 +1542,12 @@ function registerIpcHandlers(): void {
     IPC.SCHEDULE_MARK_RUN,
     (
       _event,
-      input: { scheduleId?: string; skipped?: boolean; ok?: boolean },
+      input: { scheduleId?: string; executionId?: string; skipped?: boolean; ok?: boolean },
     ) => {
       handleScheduleRunResult({
         scheduleId: String(input?.scheduleId || ''),
         skipped: Boolean(input?.skipped),
-        ok: Boolean(input?.ok),
+        executionId: input?.executionId,
       })
       return { ok: true as const }
     },
@@ -1317,7 +1559,7 @@ function registerIpcHandlers(): void {
     if (!runtime) {
       runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
     }
-    await runtime.restart()
+    await runtime.restart().finally(wakeWorkflowScheduler)
     return {
       ...result,
       status: await buildAppStatus(),
@@ -1333,7 +1575,7 @@ function registerIpcHandlers(): void {
         if (!runtime) {
           runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
         }
-        await runtime.restart()
+        await runtime.restart().finally(wakeWorkflowScheduler)
       }
       return {
         ...result,
@@ -1357,53 +1599,23 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle(IPC.PLACES_OFFICIAL_APPLY, async () => applyPlacesOfficialKey())
   ipcMain.handle(IPC.PLACES_OFFICIAL_REFRESH, async () => refreshPlacesOfficialKey())
-  ipcMain.handle(IPC.SETTINGS_PICK_WORKSPACE, async () => {
+  ipcMain.handle(IPC.SETTINGS_PICK_WORKSPACE, async event => {
+    checkWorkspaceSender(event)
     const dir = await pickWorkspaceDirectory()
-    if (!dir) return { path: null, restarted: false }
-
-    if (siteRuntime.hasActive() || sitePublish.hasActive() || pagesCreationInFlight) {
-      const choice = await dialog.showMessageBox({
-        type: 'question',
-        title: '切换工作区',
-        message: '当前站点仍有预览、构建或发布操作正在运行。',
-        detail: '切换前需要停止本地操作；远端提交或项目创建需要等待结果。',
-        buttons: ['停止并切换', '取消'],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      if (choice.response !== 0) return { path: null, restarted: false }
-      if (pagesCreationInFlight || !await sitePublish.shutdown()) {
-        await dialog.showMessageBox({ type: 'error', message: '发布操作尚未停止或远端结果未确认，请稍后再切换工作区。' })
-        return { path: null, restarted: false }
-      }
-      if (!await siteRuntime.shutdown()) {
-        await dialog.showMessageBox({ type: 'error', message: '站点进程停止未确认，请检查后再切换工作区。' })
-        return { path: null, restarted: false }
-      }
-    }
-
-    await flushMailDrafts()
-    const init = initializeWorkspace(dir, { forceManaged: true })
-    siteSource.close()
-    chatReferences.clear()
-    writeUserPrefs({ workspaceRoot: dir })
-    process.env.FTCS_WORKSPACE = dir
-    mailbox.start()
-
-    // 新工作区通常需安装/构建 MCP 依赖
-    await ensureMcpServersReady(dir)
-
-    if (!runtime) {
-      runtime = new OpenCodeRuntime({ taskReceiver: getAgentRunner })
-    }
-    await runtime.restart()
-    return {
-      path: dir,
-      restarted: true,
-      init,
-      settings: getSettingsSnapshot(),
-      status: await buildAppStatus(),
-    }
+    const current = getWorkspaceRoot()
+    pickedWorkspace = dir && path.relative(current, dir) !== '' ? dir : null
+    if (pickedWorkspace && existsSync(current) && path.relative(realpathSync.native(current), realpathSync.native(pickedWorkspace)) === '')
+      pickedWorkspace = null
+    return { path: pickedWorkspace }
+  })
+  ipcMain.handle(IPC.SETTINGS_RESTART_WORKSPACE, (event, dir: string) => {
+    checkWorkspaceSender(event)
+    if (!dir || dir !== pickedWorkspace || switchingWorkspace || isCleaningUp)
+      throw new Error('请重新选择工作区目录')
+    pickedWorkspace = null
+    restartWorkspace = dir
+    switchingWorkspace = true
+    app.quit()
   })
 
   ipcMain.handle(IPC.LIBRARY_LIST, (_event, cwd?: string) => buildLibrarySnapshot(cwd ?? ''))
@@ -2174,7 +2386,7 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle(IPC.TASK_SNAPSHOT, () => getTaskJournal().snapshot())
-  ipcMain.handle(IPC.WORKFLOW_LAUNCH_STEP, async (event, node: string, productId: string, origin: 'workflow' | 'schedule') => {
+  ipcMain.handle(IPC.WORKFLOW_LAUNCH_STEP, async (event, node: string, productId: string, origin: 'workflow' | 'schedule', executionId?: string) => {
     const skills: Record<string, TaskSkill> = {
       'discover-r1': 'discover-leads', 'discover-r2': 'discover-leads-r2', 'discover-r3': 'discover-leads-r3',
       'expand-keywords': 'expand-keywords', 'score-and-dedupe': 'score-and-dedupe',
@@ -2183,13 +2395,81 @@ function registerIpcHandlers(): void {
     if (!Object.hasOwn(skills, node) || !['schedule', 'workflow'].includes(origin)) throw new Error('未知编排步骤')
     const runner = getAgentRunner()
     await runner.waitForFinishedButton()
+    if (executionId && !ownsWorkflow(executionId)) throw new Error('该工作区的方案执行已结束')
     const parameters = node === 'draft-outreach-email' ? { mode: 'batch' as const } :
       node === 'enrich-lead-contacts' ? { verify_emails: getSettingsSnapshot().hunterVerifyEmails } : {}
-    return runner.launchButton(skills[node], { product_id: productId }, parameters, payload => emitAgentEvent(event.sender, payload), origin)
+    const schedule = scheduledExecution(executionId)
+    if ((origin === 'schedule') !== Boolean(schedule)) throw new Error('定时任务执行记录不匹配')
+    return runner.launchButton(skills[node], { product_id: productId }, parameters, payload => {
+      if (schedule && payload.type === 'task.changed' && payload.task.origin === 'schedule')
+        emitAgentEvent(event.sender, { ...payload, task: { ...payload.task, ...schedule } })
+      else emitAgentEvent(event.sender, payload)
+    }, origin)
   })
   ipcMain.handle(IPC.AGENT_CREATE_SESSION, (event) =>
     getAgentRunner().createChatSession(payload => emitAgentEvent(event.sender, payload)),
   )
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_OPEN, event => {
+    checkWorkspaceSender(event)
+    const pending = pendingMascotSuggestion
+    pendingMascotSuggestion = null
+    return pending
+  })
+  function checkDailyContext(ref: DailyAppendRef) {
+    if (switchingWorkspace || isCleaningUp || ref?.workspaceContext?.root !== getWorkspaceRoot() ||
+        ref.workspaceContext.generation !== workspaceGeneration)
+      throw new Error('工作区已改变，请刷新今日工作')
+  }
+  function requestFromHome(retry: boolean) {
+    if (switchingWorkspace || isCleaningUp) return null
+    const runner = getAgentRunner()
+    if (mainWindow?.isVisible() && !mainWindow.isMinimized()) {
+      if (retry) runner.ensureDailySuggestions(true)
+      tickWorkflowScheduler()
+    }
+    return homeList(runner.getDailySuggestions())
+  }
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_ENSURE, () => requestFromHome(false))
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_RETRY, () => requestFromHome(true))
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_APPEND, (event, ref: DailyAppendRef) => {
+    checkWorkspaceSender(event)
+    checkDailyContext(ref)
+    if (ref.date !== localDay() || !ref.attemptId) throw new Error('今日清单已改变，请刷新')
+    const runner = getAgentRunner()
+    runner.appendDailySuggestions(ref.attemptId)
+    tickWorkflowScheduler()
+    return homeList(runner.getDailySuggestions())
+  })
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_GET, () => switchingWorkspace ? null : homeList(getAgentRunner().getDailySuggestions()))
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_RESOLVE, async (event, ref: DailyItemRef) => {
+    checkWorkspaceSender(event)
+    checkDailyContext(ref)
+    const root = getWorkspaceRoot()
+    const pendingItem = () => {
+      const { item } = readDailyItem(root, ref)
+      if (item.feedback.state !== 'pending') throw new Error('该建议已处理')
+      return item
+    }
+    const target = await resolveDestination(root, pendingItem())
+    checkDailyContext(ref)
+    pendingItem()
+    return target
+  })
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_FEEDBACK, async (event, ref: DailyItemRef, choice: FeedbackChoice) => {
+    checkWorkspaceSender(event)
+    checkDailyContext(ref)
+    const result = await saveFeedback(getWorkspaceRoot(), ref, choice, () => checkDailyContext(ref))
+    notifySuggestionChange()
+    return { ...result, list: { ...result.list, workspaceContext: ref.workspaceContext } }
+  })
+  ipcMain.handle(IPC.DAILY_SUGGESTIONS_GENERATE, async () => {
+    try {
+      if (switchingWorkspace || isCleaningUp) throw new Error('工作区正在关闭')
+      tickWorkflowScheduler()
+      return await getAgentRunner().generateDailySuggestions(workflowOccupied(), suggestionServiceError)
+    }
+    catch (error) { return { ok: false, message: error instanceof Error ? error.message : '建议生成失败' } }
+  })
   ipcMain.handle(IPC.AGENT_CURRENT_SESSION, () => getAgentRunner().currentChatSessionId())
   ipcMain.handle(IPC.AGENT_PICK_REFERENCES, async (event) => {
     const root = getWorkspaceRoot()
@@ -2290,16 +2570,14 @@ app.whenReady().then(async () => {
   registerIpcHandlers()
   mailbox.start()
 
-  startHidden = shouldStartHidden()
+  startHidden = !afterWorkspaceRestart && shouldStartHidden()
+  if (startHidden && windowsBackground) background.state = 'background'
   syncOpenAtLoginFromPrefs()
 
   createAppTray(
     {
       onShow: () => showMainWindow(mainWindow),
-      onQuit: () => {
-        isQuitting = true
-        app.quit()
-      },
+      onQuit: () => app.quit(),
     },
     getAppIconPath(),
   )
@@ -2311,15 +2589,20 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error('[builtin-browser] ensure failed', err)
   }
-  void bootstrapOpenCode()
+  void bootstrapOpenCode().finally(wakeWorkflowScheduler)
 
+  powerMonitor.on('resume', wakeWorkflowScheduler)
   startWorkflowScheduler({
+    agentBusy: () => switchingWorkspace || isCleaningUp || !runtime ||
+      ['idle', 'starting'].includes(runtime.getStatus().state) || getAgentRunner().isAgentOccupied(),
+    checkSuggestions: checkDailySuggestions,
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
   })
 
   app.on('activate', async () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
       startHidden = false
+      background.windowVisibilityChanged(true)
       await createWindow()
     } else {
       showMainWindow(mainWindow)
@@ -2342,23 +2625,42 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (isCleaningUp) return
   isCleaningUp = true
+  background.beginQuit()
 
   void (async () => {
     try {
       await flushMailDrafts()
-    } catch {
+      background.savedDrafts()
+      if (restartWorkspace) {
+        if (pagesCreationInFlight || !await sitePublish.shutdown())
+          throw new Error('站点发布或项目创建尚未结束，请稍后再切换工作区。')
+        if (!await siteRuntime.shutdown()) throw new Error('站点进程尚未停止，请稍后再试。')
+        initializeWorkspace(restartWorkspace, { forceManaged: true })
+        // Services being stopped must keep resolving paths against the old workspace.
+        process.env.FTCS_WORKSPACE = getWorkspaceRoot()
+        writeUserPrefs({ workspaceRoot: restartWorkspace })
+        workspaceGeneration++
+      }
+    } catch (error) {
+      const wasSwitching = switchingWorkspace
+      restartWorkspace = null
+      switchingWorkspace = false
+      background.cancelQuit()
       isCleaningUp = false
       isQuitting = false
       showMainWindow(mainWindow)
-      dialog.showErrorBox('草稿保存失败', '请在邮箱中处理草稿保存错误后重新退出。')
+      dialog.showErrorBox(wasSwitching ? '无法切换工作区' : '无法退出 FTCS', error instanceof Error ? error.message : String(error))
       return
     }
     isQuitting = true
     mailbox.stop()
     noteBuiltinBrowserQuitting()
+    powerMonitor.off('resume', wakeWorkflowScheduler)
+    closeViewedSession()
     stopWorkflowScheduler()
     destroyAppTray()
     try {
+      await agentRunner?.stopDailySuggestions('退出 FTCS，建议生成已取消')
       siteSource.close()
       await sitePublish.shutdown()
       await siteRuntime.shutdown()
@@ -2367,6 +2669,20 @@ app.on('before-quit', (event) => {
     } catch (err) {
       console.error('[opencode] cleanup on quit failed:', err)
     } finally {
+      if (restartWorkspace) {
+        // electron-vite exits with its Electron child. The dev launcher restarts both.
+        if (!app.isPackaged && launchEnv.FTCS_DEV_RESTART_CODE === '75') {
+          app.exit(75)
+          return
+        }
+        // Workspace .env values loaded by OpenCode must not leak into the new process.
+        for (const key of Object.keys(process.env)) if (!(key in launchEnv)) delete process.env[key]
+        Object.assign(process.env, launchEnv)
+        process.env.FTCS_WORKSPACE = restartWorkspace
+        const args = process.argv.slice(1).filter(arg => arg !== '--hidden' && arg !== workspaceRestartArg)
+        const portable = process.platform === 'win32' && app.isPackaged && launchEnv.PORTABLE_EXECUTABLE_FILE
+        app.relaunch({ args: [...args, workspaceRestartArg], ...(portable ? { execPath: portable } : {}) })
+      }
       app.exit(0)
     }
   })()

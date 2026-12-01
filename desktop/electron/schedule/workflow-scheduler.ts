@@ -1,130 +1,165 @@
 import type { BrowserWindow } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { dailyScheduleDue, readDailySchedule } from './daily-schedule'
 import { IPC } from '../ipc/types'
-import { showTaskDoneNotification } from '../notify/task-done-notify'
-import {
-  computeLastDueAt,
-  isDueNow,
-  slotKey,
-  type WorkflowSchedule,
-} from './workflow-schedule-types'
+import { getWorkspaceRoot } from '../config/paths'
+import { computeLastDueAt, isDueNow, slotKey } from './workflow-schedule-types'
 import { listWorkflowSchedules, markWorkflowScheduleRun } from './workflow-schedules'
 
 export type ScheduleTriggerPayload = {
   scheduleId: string
   productId: string
   planId: string
+  executionId: string
   reason: 'due'
 }
 
-type SchedulerDeps = {
+interface SchedulerDeps {
   getMainWindow: () => BrowserWindow | null
+  agentBusy: () => boolean
+  checkSuggestions: (request: boolean, workflowBusy: boolean) => void
 }
 
-let timer: ReturnType<typeof setInterval> | null = null
-let deps: SchedulerDeps | null = null
-/** 本进程内已触发过的 due 槽，避免每分钟重复派发 */
-const firedSlots = new Set<string>()
-const skipNotifiedSlots = new Set<string>()
-
-export function startWorkflowScheduler(nextDeps: SchedulerDeps): void {
-  deps = nextDeps
-  stopWorkflowScheduler()
-  // 启动后稍等渲染就绪，再检查当前是否到点。
-  setTimeout(() => {
-    tickWorkflowScheduler()
-  }, 8_000)
-  timer = setInterval(() => {
-    tickWorkflowScheduler()
-  }, 30_000)
-}
-
-export function stopWorkflowScheduler(): void {
-  if (timer) {
-    clearInterval(timer)
-    timer = null
-  }
-}
-
-export function resetWorkflowSchedulerStateForTests(): void {
-  firedSlots.clear()
-  skipNotifiedSlots.clear()
-}
-
-function pickCandidates(now: Date): Array<{
-  schedule: WorkflowSchedule
-  reason: 'due'
+interface DuePlan {
+  key: string
   due: Date
-}> {
-  const out: Array<{ schedule: WorkflowSchedule; reason: 'due'; due: Date }> = []
-  for (const schedule of listWorkflowSchedules()) {
-    if (!schedule.enabled) continue
-    const due = computeLastDueAt(schedule, now)
-    if (!due) continue
-    const key = slotKey(schedule.id, due)
-    if (firedSlots.has(key)) continue
-
-    if (isDueNow(schedule, now)) {
-      out.push({ schedule, reason: 'due', due })
-      continue
-    }
-  }
-  return out
+  payload: ScheduleTriggerPayload
 }
 
-export function tickWorkflowScheduler(opts?: { now?: Date }): void {
+let deps: SchedulerDeps | undefined
+let timer: ReturnType<typeof setInterval> | undefined
+let wake: ReturnType<typeof setImmediate> | undefined
+let root: string | undefined
+let rendererReady = false
+let manualPlan: string | undefined
+const waiting = new Map<string, DuePlan>()
+let dispatched: DuePlan | undefined
+
+export function workflowOccupied() {
+  return !!(manualPlan || dispatched || waiting.size)
+}
+
+export function ownsWorkflow(id: string) {
+  return root === getWorkspaceRoot() && (manualPlan === id || dispatched?.payload.executionId === id)
+}
+
+export function scheduledExecution(id?: string) {
+  const payload = dispatched?.payload
+  if (payload && payload.executionId === id && root === getWorkspaceRoot())
+    return { schedule_id: payload.scheduleId, execution_id: payload.executionId }
+}
+
+export function wakeWorkflowScheduler() {
+  if (!deps || wake) return
+  wake = setImmediate(() => {
+    wake = undefined
+    tickWorkflowScheduler()
+  })
+}
+
+export function startWorkflowScheduler(nextDeps: SchedulerDeps) {
+  deps = nextDeps
+  if (timer) clearInterval(timer)
+  timer = setInterval(tickWorkflowScheduler, 30_000)
+  wakeWorkflowScheduler()
+}
+
+export function stopWorkflowScheduler() {
+  deps = undefined
+  if (wake) clearImmediate(wake)
+  wake = undefined
+  if (timer) clearInterval(timer)
+  timer = undefined
+  resetScheduleWorkspace()
+}
+
+export function resetScheduleWorkspace() {
+  waiting.clear()
+  dispatched = undefined
+  manualPlan = undefined
+  root = undefined
+}
+
+export function scheduleRendererReady(ready: boolean) {
+  rendererReady = ready
+  if (!ready) {
+    // A previously delivered plan may already have executed some steps.
+    if (dispatched && root === getWorkspaceRoot())
+      markWorkflowScheduleRun(dispatched.payload.scheduleId, dispatched.due.toISOString(), root)
+    dispatched = undefined
+    manualPlan = undefined
+  }
+  wakeWorkflowScheduler()
+}
+
+export function claimManualWorkflow() {
+  if (workflowOccupied() || deps?.agentBusy()) throw new Error('智能体正在执行其他任务')
+  root = getWorkspaceRoot()
+  manualPlan = randomUUID()
+  return manualPlan
+}
+
+export function releaseManualWorkflow(id: string) {
+  if (manualPlan === id) {
+    manualPlan = undefined
+    wakeWorkflowScheduler()
+  }
+}
+
+export function tickWorkflowScheduler(opts: { now?: Date } = {}) {
   if (!deps) return
-  const now = opts?.now ?? new Date()
-  const candidates = pickCandidates(now)
-  if (!candidates.length) return
-
+  const now = opts.now ?? new Date()
+  const currentRoot = getWorkspaceRoot()
+  if (root !== currentRoot) {
+    if (root) resetScheduleWorkspace()
+    root = currentRoot
+  }
+  const plans = listWorkflowSchedules(root)
+  for (const [key, item] of waiting) {
+    if (!plans.some(plan => plan.enabled && plan.id === item.payload.scheduleId &&
+        plan.productId === item.payload.productId && plan.planId === item.payload.planId &&
+        computeLastDueAt(plan, item.due)?.getTime() === item.due.getTime())) waiting.delete(key)
+  }
+  for (const plan of plans) {
+    if (!isDueNow(plan, now)) continue
+    const due = computeLastDueAt(plan, now)!
+    const key = slotKey(plan.id, due)
+    if (waiting.has(key) || dispatched?.key === key) continue
+    waiting.set(key, { key, due, payload: { executionId: randomUUID(), scheduleId: plan.id,
+      productId: plan.productId, planId: plan.planId, reason: 'due' } })
+  }
   const win = deps.getMainWindow()
-  if (!win || win.isDestroyed()) return
-
-  for (const item of candidates) {
-    const key = slotKey(item.schedule.id, item.due)
-    firedSlots.add(key)
-    const payload: ScheduleTriggerPayload = {
-      scheduleId: item.schedule.id,
-      productId: item.schedule.productId,
-      planId: item.schedule.planId,
-      reason: item.reason,
+  const hasWindow = !!win && !win.isDestroyed()
+  if (hasWindow && rendererReady && !manualPlan && !dispatched && !deps.agentBusy()) {
+    const next = [...waiting.values()].sort((a, b) => a.due.getTime() - b.due.getTime())[0]
+    if (next) {
+      try {
+        dispatched = next
+        win.webContents.send(IPC.SCHEDULE_TRIGGER, next.payload)
+        waiting.delete(next.key)
+      } catch (error) {
+        dispatched = undefined
+        console.warn('[ftcs:schedule] send trigger failed', error)
+      }
     }
-    try {
-      win.webContents.send(IPC.SCHEDULE_TRIGGER, payload)
-    } catch (err) {
-      console.warn('[ftcs:schedule] send trigger failed', err)
-      firedSlots.delete(key)
-    }
+  }
+  try {
+    deps.checkSuggestions(dailyScheduleDue(readDailySchedule(currentRoot), now), !!(manualPlan || dispatched || (hasWindow && waiting.size)))
+  } catch (error) {
+    console.warn('[ftcs:suggestions] check failed', error)
   }
 }
 
-/** 渲染进程回报：已执行或跳过 */
-export function handleScheduleRunResult(input: {
-  scheduleId: string
-  skipped?: boolean
-  ok?: boolean
-}): void {
-  const scheduleId = String(input.scheduleId || '').trim()
-  if (!scheduleId) return
-
+export function handleScheduleRunResult(input: { scheduleId: string; executionId?: string; skipped?: boolean }) {
+  const plan = dispatched
+  if (!plan || plan.payload.executionId !== input.executionId ||
+      plan.payload.scheduleId !== input.scheduleId || root !== getWorkspaceRoot()) return
+  dispatched = undefined
   if (input.skipped) {
-    const schedules = listWorkflowSchedules()
-    const schedule = schedules.find((s) => s.id === scheduleId)
-    if (schedule) {
-      const due = computeLastDueAt(schedule)
-      const key = due ? slotKey(scheduleId, due) : scheduleId
-      if (!skipNotifiedSlots.has(key)) {
-        skipNotifiedSlots.add(key)
-        showTaskDoneNotification({
-          ok: false,
-          body: '定时任务已跳过：有任务进行中',
-        })
-      }
-      // 忙碌跳过：允许同槽稍后重试
-      firedSlots.delete(key)
-    }
+    waiting.set(plan.key, plan)
+    // Allow the renderer to finish updating its busy state before redelivery.
     return
   }
-
-  markWorkflowScheduleRun(scheduleId)
+  markWorkflowScheduleRun(input.scheduleId, plan.due.toISOString(), root)
+  wakeWorkflowScheduler()
 }

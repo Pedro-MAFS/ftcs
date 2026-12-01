@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import ScheduleSession from './ScheduleSession.vue'
+import AgentTimeline from './AgentTimeline.vue'
+import { scheduleHistoryView } from '../../composables/useWorkflowSchedules'
 import Icon from '../shared/Icon.vue'
 import AgentAwaitingReplyCard from './AgentAwaitingReplyCard.vue'
 import AgentPermissionCard from './AgentPermissionCard.vue'
@@ -19,11 +22,7 @@ import type { ChatReferenceView } from '../../types/electron'
 import { filterMentionCandidates, findMentionQuery, listMentionCandidates, replaceMentionQuery, type MentionCandidate, type MentionQuery } from './composer-references'
 import {
   createCopySessionController,
-  kindLabel,
-  subagentCurrent,
-  subagentStatus,
   writeClipboardText,
-  type CopySessionSource,
 } from './copy-agent-session'
 
 const {
@@ -37,8 +36,6 @@ const {
   pendingPermission,
   dialogueBusy,
   generating,
-  toggleTimelineExpand,
-  isTimelineExpanded,
 } = useWorkspace()
 const { fill, widths, agentCollapsed, toggleAgentCollapsed, enterFill, exitFill } = useWorkspaceLayout()
 const collapsedStrip = computed(() => fill.value === 'none' && agentCollapsed.value)
@@ -75,7 +72,6 @@ const awaitingCardKey = computed(() => {
     .join('\u0002')
 })
 
-const timelineEl = ref<HTMLElement | null>(null)
 const composerEl = ref<HTMLTextAreaElement | null>(null)
 function focusComposer() { void nextTick(() => composerEl.value?.focus()) }
 onMounted(() => window.addEventListener('ftcs:focus-agent-composer', focusComposer))
@@ -91,7 +87,6 @@ const mentionTruncated = ref(false)
 const mentionIndex = ref(0)
 const visibleMentions = computed(() => filterMentionCandidates(mentionCandidates.value, mentionQuery.value?.query || ''))
 let mentionRequest = 0
-const pinToBottom = ref(true)
 
 async function pickReferences() {
   if (selectingReference.value || !window.ftcs?.pickAgentReferences) return
@@ -156,22 +151,19 @@ function onComposerKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) { event.preventDefault(); void onSend() }
 }
 
-function cloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T
-}
+const scheduleSession = ref<InstanceType<typeof ScheduleSession> | null>(null)
 
 function onCopySession(): void {
   if (copySession.isCopying()) return
-  const source: CopySessionSource = {
-    items: cloneJson(agentTimeline.value),
-    meta: cloneJson(agentMeta.value),
+  const source = scheduleHistoryView.value ? scheduleSession.value?.copySource : {
+    items: agentTimeline.value,
+    meta: agentMeta.value,
     skill: agentSkill.value,
     status: agentStatus.value,
-    awaiting: cloneJson(awaitingUserReply.value),
+    awaiting: awaitingUserReply.value,
     productId: activeProductId.value,
-    copiedAt: new Date(),
   }
-  void copySession.copy(source)
+  if (source) void copySession.copy({ ...source, copiedAt: new Date() })
 }
 
 async function onCreateSession(): Promise<void> {
@@ -191,27 +183,6 @@ async function onCreateSession(): Promise<void> {
   } finally {
     creatingSession.value = false
   }
-}
-
-function stepKey(itemId: string, stepId: string): string {
-  return `step:${itemId}:${stepId}`
-}
-
-function isStepExpanded(itemId: string, stepId: string): boolean {
-  return isTimelineExpanded({
-    id: stepKey(itemId, stepId),
-    kind: 'tool',
-    time: '',
-    title: '',
-    body: '',
-    collapsed: true,
-  })
-}
-
-function preview(body: string, max = 160): string {
-  const text = body.trim()
-  if (text.length <= max) return text
-  return `${text.slice(0, max)}…`
 }
 
 async function onSend(): Promise<void> {
@@ -255,28 +226,12 @@ async function onStopDialogue(): Promise<void> {
   await window.ftcs?.abortProfile?.()
 }
 
-function onTimelineScroll(): void {
-  const el = timelineEl.value
-  if (!el) return
-  pinToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 48
-}
-
 watch(pendingPermission, (pending) => {
   if (!pending && composerHint.value === PERMISSION_PENDING_SEND_HINT) {
     composerHint.value = ''
   }
 })
 
-watch(
-  agentTimeline,
-  async () => {
-    await nextTick()
-    if (pinToBottom.value && timelineEl.value) {
-      timelineEl.value.scrollTop = timelineEl.value.scrollHeight
-    }
-  },
-  { deep: true, flush: 'post' },
-)
 </script>
 
 <template>
@@ -299,7 +254,7 @@ watch(
     <template v-else>
     <div class="agent-panel__head">
       <div class="agent-panel__title">
-        <i
+        <i v-if="!scheduleHistoryView"
           class="agent-panel__pulse"
           :class="{
             on: generating && !awaitingUserReply,
@@ -312,6 +267,7 @@ watch(
         <button
           type="button"
           class="btn-ghost"
+          v-if="!scheduleHistoryView"
           :disabled="creatingSession || generating || dialogueBusy || !!awaitingUserReply || !!pendingPermission"
           :title="generating || dialogueBusy || awaitingUserReply || pendingPermission ? '请先结束当前任务或回复' : '新建会话'"
           @click="onCreateSession"
@@ -323,10 +279,12 @@ watch(
           type="button"
           class="btn-ghost"
           aria-label="复制当前会话"
+          :disabled="!!scheduleHistoryView && !scheduleSession?.copySource"
           @click="onCopySession"
         >
           复制会话
         </button>
+        <button v-if="scheduleHistoryView" class="btn-ghost" type="button" @click="scheduleHistoryView = null">返回聊天</button>
         <button
           v-if="agentFilled"
           type="button"
@@ -360,92 +318,19 @@ watch(
       </div>
     </div>
 
-    <div
-      ref="timelineEl"
-      class="agent-panel__timeline"
-      @scroll.passive="onTimelineScroll"
-    >
-      <div
-        v-for="item in agentTimeline"
-        :key="item.id"
-        class="tl-item"
-        :class="[
-          `tl-item--${item.kind}`,
-          item.status ? `is-${item.status}` : '',
-          item.subagent ? 'tl-item--subagent' : '',
-        ]"
-      >
-        <div class="tl-item__head">
-          <span class="tl-item__badge">{{ item.subagent ? '子代理' : kindLabel(item.kind) }}</span>
-          <span class="tl-item__title">{{ item.subagent?.description || item.title }}</span>
-          <span class="tl-item__time">{{ item.time }}</span>
-        </div>
-
-        <template v-if="item.subagent">
-          <p class="tl-subagent__status">{{ subagentStatus(item) }}</p>
-          <p class="tl-subagent__current">{{ subagentCurrent(item) }}</p>
-          <button
-            v-if="item.subagent.steps.length || item.body"
-            type="button"
-            class="tl-item__toggle"
-            @click="toggleTimelineExpand(item.id)"
-          >
-            {{ isTimelineExpanded(item) ? '收起' : `展开 ${item.subagent.toolCount} 步` }}
-          </button>
-          <div v-if="isTimelineExpanded(item)" class="tl-subagent__steps">
-            <div
-              v-for="step in item.subagent.steps"
-              :key="step.id"
-              class="tl-step"
-              :class="step.status ? `is-${step.status}` : ''"
-            >
-              <div class="tl-step__head">
-                <span class="tl-step__title">{{ step.title }}</span>
-              </div>
-              <template v-if="step.body">
-                <pre v-if="isStepExpanded(item.id, step.id)" class="tl-item__body">{{ step.body }}</pre>
-                <pre v-else class="tl-item__body tl-item__body--preview">{{ preview(step.body, 80) }}</pre>
-                <button
-                  type="button"
-                  class="tl-item__toggle"
-                  @click="toggleTimelineExpand(stepKey(item.id, step.id))"
-                >
-                  {{ isStepExpanded(item.id, step.id) ? '收起' : '展开' }}
-                </button>
-              </template>
-            </div>
-            <pre v-if="item.body" class="tl-item__body tl-subagent__result">{{ item.body }}</pre>
-          </div>
-        </template>
-
-        <template v-else-if="item.collapsed || item.kind === 'reasoning' || item.kind === 'user'">
-          <pre v-if="isTimelineExpanded(item)" class="tl-item__body">{{ item.body }}</pre>
-          <pre v-else class="tl-item__body tl-item__body--preview">{{ preview(item.body) }}</pre>
-          <button
-            type="button"
-            class="tl-item__toggle"
-            @click="toggleTimelineExpand(item.id)"
-          >
-            {{ isTimelineExpanded(item) ? '收起' : '展开全文' }}
-          </button>
-        </template>
-        <pre v-else class="tl-item__body">{{ item.body }}</pre>
-      </div>
-
-      <p v-if="!agentTimeline.length" class="agent-panel__empty">
-        {{ emptyTimelineLabel(generating) }}
-      </p>
-    </div>
+    <ScheduleSession v-if="scheduleHistoryView" ref="scheduleSession" :view="scheduleHistoryView"
+      :key="JSON.stringify([scheduleHistoryView.context, scheduleHistoryView.id])" />
+    <AgentTimeline v-show="!scheduleHistoryView" :items="agentTimeline" :empty-label="emptyTimelineLabel(generating)" />
 
     <AgentAwaitingReplyCard
-      v-if="awaitingUserReply"
+      v-if="awaitingUserReply" v-show="!scheduleHistoryView"
       :key="awaitingCardKey"
       :pending="awaitingUserReply"
     />
 
-    <AgentPermissionCard v-if="pendingPermission" :pending="pendingPermission" />
+    <AgentPermissionCard v-if="pendingPermission" v-show="!scheduleHistoryView" :pending="pendingPermission" />
 
-    <div class="agent-panel__composer">
+    <div v-show="!scheduleHistoryView" class="agent-panel__composer">
       <div v-if="mentionQuery" class="mention-list" role="listbox" aria-label="引用资料">
         <p v-if="mentionLoading" class="mention-message">正在读取资料…</p>
         <p v-else-if="!visibleMentions.length" class="mention-message">没有找到匹配的资料。</p>

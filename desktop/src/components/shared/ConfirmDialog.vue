@@ -71,6 +71,7 @@ onUnmounted(() => {
       <div class="confirm-dialog__panel">
         <h3 class="confirm-dialog__title">{{ title }}</h3>
         <p class="confirm-dialog__message">{{ message }}</p>
+        <slot />
         <button
           v-if="secondaryLabel"
           type="button"

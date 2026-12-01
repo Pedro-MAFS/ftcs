@@ -1,3 +1,4 @@
+import type { BackgroundPreferences } from '../../shared/background-preferences'
 export type { MainViewLayout } from '../config/main-view-layout'
 
 export const IPC = {
@@ -37,8 +38,13 @@ export const IPC = {
   LAYOUT_GET: 'layout:get',
   LAYOUT_SET: 'layout:set',
   SETTINGS_SAVE: 'settings:save',
+  SETTINGS_RESTART_WORKSPACE: 'settings:restart-workspace',
   SETTINGS_PICK_WORKSPACE: 'settings:pick-workspace',
   SETTINGS_SET_OPEN_AT_LOGIN: 'settings:set-open-at-login',
+  SETTINGS_SET_BACKGROUND: 'settings:set-background',
+  BACKGROUND_CHANGED: 'settings:background-changed',
+  CLOSE_PROMPT: 'app:close-prompt',
+  CLOSE_PROMPT_REPLY: 'app:close-prompt-reply',
   SETTINGS_SET_CLOSE_TO_TRAY: 'settings:set-close-to-tray',
   SETTINGS_SET_UI_THEME: 'settings:set-ui-theme',
   SETTINGS_SET_EXPLORE_INTENSITY: 'settings:set-explore-intensity',
@@ -110,6 +116,18 @@ export const IPC = {
   AGENT_ADD_REFERENCE: 'agent:add-reference',
   AGENT_DISCARD_REFERENCES: 'agent:discard-references',
   AGENT_CREATE_SESSION: 'agent:create-session',
+  DAILY_SUGGESTIONS_ENSURE: 'suggestions:ensure',
+  DAILY_SUGGESTIONS_APPEND: 'suggestions:append',
+  DAILY_SUGGESTIONS_RETRY: 'suggestions:retry',
+  DAILY_SUGGESTIONS_CHANGED: 'suggestions:changed',
+  WORKFLOW_CLAIM: 'workflow:claim',
+  WORKFLOW_RELEASE: 'workflow:release',
+  SCHEDULE_RENDERER_READY: 'schedule:renderer-ready',
+  DAILY_SUGGESTIONS_RESOLVE: 'suggestions:resolve',
+  DAILY_SUGGESTIONS_OPEN: 'suggestions:open',
+  DAILY_SUGGESTIONS_FEEDBACK: 'suggestions:feedback',
+  DAILY_SUGGESTIONS_GET: 'suggestions:get',
+  DAILY_SUGGESTIONS_GENERATE: 'suggestions:generate',
   AGENT_CURRENT_SESSION: 'agent:current-session',
   AGENT_NOTE_PRODUCT: 'agent:note-product',
   APP_OPEN_EXTERNAL: 'app:open-external',
@@ -176,8 +194,6 @@ export const IPC = {
   ONBOARDING_PROBE_ENV: 'onboarding:probe-env',
   BUSINESS_GUIDE_GET: 'business-guide:get',
   BUSINESS_GUIDE_MARK: 'business-guide:mark',
-  DEFAULT_LANDING_PEEK: 'default-landing:peek',
-  DEFAULT_LANDING_COMMIT: 'default-landing:commit',
   RUNTIME_INSTALL_NODE: 'runtime:install-node',
   RUNTIME_INSTALL_NODE_PROGRESS: 'runtime:install-node-progress',
   RUNTIME_INSTALL_OPENCODE: 'runtime:install-opencode',
@@ -198,6 +214,11 @@ export const IPC = {
   UPDATE_CHECKED: 'update:checked',
   NOTIFY_SET_WORKFLOW_SUPPRESSED: 'notify:set-workflow-suppressed',
   NOTIFY_SHOW_TASK_DONE: 'notify:show-task-done',
+  DAILY_SCHEDULE_SAVE: 'schedule:daily-save',
+  SESSION_VIEW_OPEN: 'schedule:session-open',
+  SESSION_VIEW_CLOSE: 'schedule:session-close',
+  SESSION_VIEW_UPDATE: 'schedule:session-update',
+  SCHEDULE_HISTORY: 'schedule:history',
   SCHEDULE_LIST: 'schedule:list',
   SCHEDULE_SAVE: 'schedule:save',
   SCHEDULE_DELETE: 'schedule:delete',
@@ -1334,7 +1355,7 @@ export interface OfficialUsageSnapshot {
 
 export type GoogleProxyMode = 'off' | 'system' | 'manual'
 
-export interface SettingsSnapshot {
+export interface SettingsSnapshot extends BackgroundPreferences {
   workspaceRoot: string
   channelMode: ChannelMode
   officialProvisioned: boolean

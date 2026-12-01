@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import type { Snapshot } from '../../electron/mailbox/types'
 import { reviewAddresses, type OutreachResult } from '../../electron/mailbox/outreach-types'
 import { pendingMailTarget } from '../components/mailbox/mail-navigation'
+import { unsavedReview } from '../components/workflow/daily-navigation'
 import { SECTION_META } from '../types/workspace'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useMainViewTabs } from '../composables/useMainViewTabs'
@@ -124,7 +125,17 @@ const stats = computed(() => snapshot.value?.stats ?? emptyStats)
 const drafts = computed(() => snapshot.value?.drafts ?? [])
 const pendingHigh = computed(() => snapshot.value?.pendingHighLeadIds ?? [])
 
+const dismissedSuggestion = ref('')
+const expectedDraft = computed(() => {
+  const { suggestion, productId, draftId } = route.query
+  if (route.name !== 'email' || typeof suggestion !== 'string' || dismissedSuggestion.value === suggestion ||
+      productId !== activeProductId.value || typeof draftId !== 'string') return null
+  return { lead: routeLeadId(), recipient: routeRecipientKey(), id: draftId }
+})
+const draftProblem = ref('')
 const selected = computed(() => {
+  if (expectedDraft.value && (draftProblem.value || !currentSlot.value || selectedId.value !== expectedDraft.value.lead ||
+      slotDetail.value?.recipientKey !== expectedDraft.value.recipient || slotDetail.value?.draftId !== expectedDraft.value.id)) return null
   if (!selectedId.value) return drafts.value[0] ?? null
   return drafts.value.find((d) => d.leadId === selectedId.value) ?? null
 })
@@ -142,6 +153,17 @@ const isDirty = computed(
     hasSlotDraft.value &&
     (editSubject.value !== savedSubject.value || editBody.value !== savedBody.value || editTo.value !== savedTo.value),
 )
+
+watch([isDirty, currentKey, () => slotDetail.value?.draftId], () => {
+  unsavedReview.value = isDirty.value ? { product: activeProductId.value, lead: selectedId.value,
+    recipient: selectedRecipientKey.value, draftId: slotDetail.value?.draftId, discard: clearEdits } : undefined
+}, { flush: 'sync' })
+onUnmounted(() => { if (unsavedReview.value?.discard === clearEdits) unsavedReview.value = undefined })
+
+function leaveSuggestion() {
+  if (typeof route.query.suggestion === 'string') dismissedSuggestion.value = route.query.suggestion
+  draftProblem.value = ''
+}
 
 const isDrafting = computed(
   () =>
@@ -274,6 +296,8 @@ const subtitle = computed(() => {
 })
 
 function routeLeadId(): string {
+  if (route.query.suggestion && (route.query.productId !== activeProductId.value ||
+      dismissedSuggestion.value === route.query.suggestion)) return ''
   const q = route.query.leadId
   if (typeof q === 'string') return q.trim()
   if (Array.isArray(q) && typeof q[0] === 'string') return q[0].trim()
@@ -281,6 +305,8 @@ function routeLeadId(): string {
 }
 
 function routeRecipientKey(): string {
+  if (route.query.suggestion && (route.query.productId !== activeProductId.value ||
+      dismissedSuggestion.value === route.query.suggestion)) return ''
   const q = route.query.recipientKey
   if (typeof q === 'string') return q.trim()
   if (Array.isArray(q) && typeof q[0] === 'string') return q[0].trim()
@@ -380,6 +406,14 @@ async function loadCurrentSlot(options?: {
       clearEdits()
       return
     }
+    const expected = expectedDraft.value
+    if (expected && (lead !== expected.lead || key !== expected.recipient)) return
+    if (expected && detail.draftId !== expected.id) {
+      clearEdits()
+      draftProblem.value = '原草稿已删除或被替换'
+      return
+    }
+    draftProblem.value = ''
     hydrateFromSlot(detail, options?.force === true && !isDirty.value)
   } catch (err) {
     actionMessage.value = err instanceof Error ? err.message : String(err)
@@ -393,8 +427,14 @@ async function selectLead(
   options?: { forceSlot?: boolean; showLoading?: boolean },
 ): Promise<void> {
   selectedId.value = leadId
+  const pid = activeProductId.value
   const key = await loadRecipientPool(leadId)
-  if (selectedId.value !== leadId) return
+  if (selectedId.value !== leadId || pid !== activeProductId.value) return
+  if (expectedDraft.value && (expectedDraft.value.lead !== leadId || key !== expectedDraft.value.recipient)) {
+    clearEdits()
+    draftProblem.value = '原草稿的收件人已不存在'
+    return
+  }
   selectedRecipientKey.value = key
   await loadCurrentSlot({
     force: options?.forceSlot !== false,
@@ -409,6 +449,7 @@ async function applyRecipientKey(nextKey: string, force = true): Promise<void> {
 
 function requestRecipientSwitch(nextKey: string): void {
   if (nextKey === selectedRecipientKey.value) return
+  leaveSuggestion()
   if (isDirty.value) {
     pendingRecipientKey.value = nextKey
     discardConfirmOpen.value = true
@@ -451,6 +492,7 @@ async function refreshDrafts(options?: {
   // 轮询软刷新：不闪 loading，且尽量只更新左栏列表
   if (!soft) loading.value = true
   try {
+    const expected = expectedDraft.value
     const fromRoute = routeLeadId()
     // 软刷新用当前选中做 stub；硬刷新才带路由 leadId
     const includeLeadId = soft
@@ -462,14 +504,21 @@ async function refreshDrafts(options?: {
       includeLeadId,
     )
 
-    if (pid !== activeProductId.value) return
+    if (pid !== activeProductId.value || expected !== expectedDraft.value) return
     snapshot.value = drafts
     if (isDirty.value && soft) return
     const inList = (id: string): boolean =>
       Boolean(id && snapshot.value?.drafts.some((d) => d.leadId === id))
 
     let keepLead = ''
-    if (soft) {
+    if (expectedDraft.value) {
+      keepLead = expectedDraft.value.lead
+      if (!inList(keepLead)) {
+        clearEdits()
+        draftProblem.value = '原草稿的线索已不存在'
+        return
+      }
+    } else if (soft) {
       // 轮询：保持用户当前选中，绝不因 ?leadId= 跳回
       if (inList(selectedId.value)) keepLead = selectedId.value
       else keepLead = snapshot.value.drafts[0]?.leadId || ''
@@ -636,6 +685,7 @@ async function onSave(): Promise<void> {
 }
 
 function selectDraft(row: EmailDraftRowDto): void {
+  leaveSuggestion()
   if (isDirty.value && row.leadId !== selectedId.value) {
     pendingRecipientKey.value = ''
     // 切换 lead 时也做 dirty 确认：暂复用 discard 对话框，切到该 lead 的默认槽
@@ -948,6 +998,7 @@ async function onGenerateZh(): Promise<void> {
 }
 
 watch(activeProductId, () => {
+  draftProblem.value = ''
   actionMessage.value = ''
   selectedId.value = ''
   selectedRecipientKey.value = 'company'
@@ -957,12 +1008,10 @@ watch(activeProductId, () => {
 })
 
 watch(
-  () =>
-    `${typeof route.query.leadId === 'string' ? route.query.leadId : ''}|${
-      typeof route.query.recipientKey === 'string' ? route.query.recipientKey : ''
-    }`,
-  (next, prev) => {
-    if (next === prev || route.name !== 'email' || (!routeLeadId() && isDirty.value)) return
+  () => [route.name, route.query.leadId, route.query.recipientKey, route.query.suggestion],
+  () => {
+    if (route.name !== 'email' || (!routeLeadId() && isDirty.value)) return
+    draftProblem.value = ''
     void refreshDrafts({ forceHydrate: true })
   },
 )
@@ -1298,7 +1347,7 @@ onMounted(() => {
       </div>
 
       <div v-else class="email-preview email-preview--empty">
-        <p>{{ loading ? '加载草稿中…' : '选择左侧线索查看收件人与正文' }}</p>
+        <p>{{ expectedDraft && draftProblem ? draftProblem : loading ? '加载草稿中…' : '选择左侧线索查看收件人与正文' }}</p>
         <p class="muted">
           整 lead 批量起草可用顶栏「批量起草」；单人补洞在选定收件人后起草
         </p>

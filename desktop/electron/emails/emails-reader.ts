@@ -736,6 +736,7 @@ export function listEmailDraftsSnapshot(
 }
 
 export type EmailDraftSlotDetail = {
+  draftId?: string
   recipientProfile?: MailContactProfile
   version?: string
   selectedTo?: string
@@ -857,6 +858,7 @@ export function getEmailDraftSlot(
     recipientProfile,
     exists: true,
     audience: parsed.audience,
+    draftId: asString(parsed.raw.id),
     version: reviewVersion(parsed.raw),
     outreach: parsed.raw.outreach as EmailDraftSlotDetail['outreach'],
     selectedTo: asString(parsed.raw.selected_to) || undefined,

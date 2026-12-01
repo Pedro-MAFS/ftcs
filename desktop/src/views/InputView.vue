@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { SECTION_META } from '../types/workspace'
 import type { LibrarySnapshot, LibraryTreeNode } from '../types/library'
 import { useWorkspace } from '../composables/useWorkspace'
+import { useBusinessGuide } from '../composables/useBusinessGuide'
 import { useMainViewTabs } from '../composables/useMainViewTabs'
 import { showToast } from '../composables/useToast'
 import Icon from '../components/shared/Icon.vue'
@@ -34,6 +35,7 @@ import OfficeCliGenerateGateDialog from '../components/library/OfficeCliGenerate
 const meta = SECTION_META.input
 defineOptions({ name: 'InputView' })
 const { openPageTab } = useMainViewTabs()
+const { armAuto } = useBusinessGuide()
 const { generating } = useWorkspace()
 
 const websiteUrl = ref('')
@@ -982,6 +984,7 @@ async function runGenerate(websitePaths: string[], fileList: string[]) {
 }
 
 onMounted(() => {
+  armAuto()
   void refresh()
   window.addEventListener('keydown', onGlobalKeydown)
   void nextTick(() => panelRef.value?.focus())

@@ -11,6 +11,8 @@ export type WorkflowSchedule = {
   /** 本地时刻 HH:mm */
   timeLocal: string
   lastRunAt?: string | null
+  /** 本次实际处理的计划时刻，排队可能跨日。 */
+  lastDueAt?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -83,11 +85,8 @@ export function isDueNow(
   if (!due) return false
   const elapsed = now.getTime() - due.getTime()
   if (elapsed < 0 || elapsed >= graceMs) return false
-  if (schedule.lastRunAt) {
-    const last = Date.parse(schedule.lastRunAt)
-    if (Number.isFinite(last) && last >= due.getTime()) return false
-  }
-  return true
+  const last = Date.parse(schedule.lastDueAt ?? schedule.lastRunAt ?? '')
+  return !Number.isFinite(last) || last < due.getTime()
 }
 
 export function slotKey(scheduleId: string, due: Date): string {
@@ -97,4 +96,20 @@ export function slotKey(scheduleId: string, due: Date): string {
   const hh = String(due.getHours()).padStart(2, '0')
   const mm = String(due.getMinutes()).padStart(2, '0')
   return `${scheduleId}|${y}-${m}-${d}|${hh}:${mm}`
+}
+
+/** 下一次计划时间，按本地日历计算，含尚未执行的当前分钟。 */
+export function nextScheduledAt(schedule: Pick<WorkflowSchedule, 'enabled' | 'timeLocal' | 'recurrence' | 'weekday' | 'lastRunAt' | 'lastDueAt'>, now: Date): Date | null {
+  if (!schedule.enabled || !isValidTimeLocal(schedule.timeLocal)) return null
+  const [hours, minutes] = schedule.timeLocal.split(':').map(Number)
+  const minuteStart = new Date(now).setSeconds(0, 0)
+  const lastRun = Date.parse(schedule.lastDueAt ?? schedule.lastRunAt ?? '')
+  for (let offset = 0; offset <= 7; offset++) {
+    const date = new Date(now)
+    date.setDate(date.getDate() + offset)
+    if (schedule.recurrence === 'weekly' && date.getDay() !== schedule.weekday) continue
+    date.setHours(hours, minutes, 0, 0)
+    if (date.getTime() >= minuteStart && !(lastRun >= date.getTime())) return date
+  }
+  return null
 }

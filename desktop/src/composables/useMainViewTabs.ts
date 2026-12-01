@@ -80,9 +80,8 @@ function placeHomeFirst(list: MainTab[]): MainTab[] {
 }
 
 export function createMainViewTabs(router: Pick<Router, 'push'>) {
-  // 启动时展示全部入口，激活页仍由 useDefaultLanding 按流水线进度选择。
   const tabs = ref<MainTab[]>([pageTab('home'), ...Array.from(BUSINESS_PAGES, pageTab), pageTab('site'), pageTab('mailbox')])
-  const activeId = ref<string | null>(null)
+  const activeId = ref<string | null>(pageId('home'))
   const settingsCover = ref(false)
   let browserSeq = 0
 

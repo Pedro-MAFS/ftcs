@@ -37,6 +37,7 @@ function isDiscoverSkill(skill: string): boolean {
 
 /** skill + message → 任务显示名（中止/失败用） */
 export function taskLabelForNotify(skill: string, message: string): string {
+  if (skill === 'generate-daily-suggestions') return '今日工作建议'
   if (skill === 'extract-product-profile') return '产品画像'
   if (skill === 'expand-keywords') return '关键词扩展'
   if (skill === 'discover-leads') return '全网搜索'

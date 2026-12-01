@@ -2,6 +2,7 @@ import http from 'node:http'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import type { Begin, Done } from './lifecycle'
+import type { SuggestionReadScope } from '../suggestions/files'
 
 export interface ToolIdentity {
   sessionID: string
@@ -17,6 +18,8 @@ export interface TaskReceiver {
   authorize(context: ToolIdentity, args: Record<string, unknown>): string | undefined
   noteShellCall?(context: ToolIdentity, args: Record<string, unknown>): void
   noteReadCall?(context: ToolIdentity, args: Record<string, unknown>): void
+  guardSuggestionTool?(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean): { restricted: boolean; scope?: SuggestionReadScope }
+  saveSuggestions?(context: ToolIdentity, args: Record<string, unknown>): Promise<unknown>
   siteTool?(context: ToolIdentity, name: string, args: Record<string, unknown>): Promise<unknown>
 }
 
@@ -35,9 +38,9 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
       res.end(JSON.stringify(data))
     }
     const lifecycle = req.url === '/task_begin' || req.url === '/task_done'
-    if (req.method !== 'POST' || (!lifecycle && !['/before', '/execute', '/commit', '/site_execute'].includes(req.url ?? '')))
+    if (req.method !== 'POST' || (!lifecycle && !['/before', '/guard', '/execute', '/commit', '/site_execute', '/daily_suggestions_save'].includes(req.url ?? '')))
       return reply(404, {})
-    if (req.headers.authorization !== `Bearer ${req.url === '/before' ? pluginKey : mcpKey}`)
+    if (req.headers.authorization !== `Bearer ${(req.url === '/before' || req.url === '/guard') ? pluginKey : mcpKey}`)
       return reply(403, {})
     try {
       const chunks: Buffer[] = []
@@ -55,11 +58,16 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
         if (body.summary) receiver().recordWrite(identity, body.summary)
         return reply(200, { ok: true })
       }
-      if (req.url === '/before') {
+      if (req.url === '/before' || req.url === '/guard') {
         const { sessionID, callID, tool } = body
         if (![sessionID, callID, tool].every((v) => typeof v === 'string' && v.length > 0 && v.length < 256))
           throw new Error('无效调用上下文')
         const identity: ToolIdentity = { sessionID, callID, tool }
+        if (req.url === '/guard') {
+          const guard = receiver().guardSuggestionTool?.(identity, body.args ?? {}, body.restricted === true)
+          if (guard?.scope && body.scopeVersion !== 1) throw new Error('请重启 FTCS 以同步工作区读取规则')
+          return reply(200, guard ?? { restricted: false })
+        }
         if (tool === 'bash' || tool === 'shell') {
           receiver().noteShellCall?.(identity, body.args ?? {})
           return reply(200, { ok: true })
@@ -84,6 +92,12 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
         ticket.identity.tool !== `lead-store_${req.url === '/execute' || req.url === '/site_execute' ? request.name : req.url!.slice(1)}`
       )
         throw new Error('无效会话凭据')
+      if (req.url === '/daily_suggestions_save') {
+        const handler = receiver()
+        if (!handler.saveSuggestions || !ticket.identity.taskID || request.task_id !== ticket.identity.taskID)
+          throw new Error('任务与保存凭据不匹配')
+        return reply(200, await handler.saveSuggestions(ticket.identity, request))
+      }
       if (req.url === '/site_execute') {
         if (!['site_status', 'site_preview', 'site_open_preview', 'site_stop_preview', 'site_build', 'site_publish', 'site_domains_list', 'site_domain_check', 'site_domain_add', 'site_domain_delete'].includes(request.name) || !receiver().siteTool) throw new Error('未知站点操作')
         if (request.domain_name !== ticket.args.domain_name || request.domain_kind !== ticket.args.domain_kind) throw new Error('站点工具参数与会话授权不匹配')
@@ -116,6 +130,8 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
     } catch (error) {
       const message = error instanceof Error ? error.message : '请求失败'
       const code = /^[A-Z_]+$/.test(message) ? message : 'TASK_REJECTED'
+      if (error instanceof Error && 'code' in error && error.code === 'INVALID_REFERENCE' && 'field' in error)
+        return reply(400, { ok: false, code: error.code, field: error.field, message })
       reply(400, { ok: false, code, message })
     }
   })

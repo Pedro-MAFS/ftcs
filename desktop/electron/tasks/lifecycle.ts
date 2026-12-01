@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 export const skills = [
+  'generate-daily-suggestions',
   'extract-product-profile',
   'expand-keywords',
   'discover-leads',
@@ -32,6 +33,9 @@ export interface Begin {
 export interface TaskRecord {
   task_id: string
   session_id: string
+  suggestion_date?: string
+  schedule_id?: string
+  execution_id?: string
   origin: 'chat' | 'button' | 'workflow' | 'schedule'
   task_type: TaskSkill
   scope: Begin['scope']
@@ -52,7 +56,7 @@ export interface Done {
 export function isActive(state: TaskState): boolean {
   return state === 'preparing' || state === 'running'
 }
-type Prepared = { product_id: string; [field: string]: unknown }
+type Prepared = { product_id?: string; [field: string]: unknown }
 type Entry = {
   request: Begin
   record: TaskRecord
@@ -111,7 +115,7 @@ export class TaskLifecycle {
         .then(() => prepare(owner.controller.signal))
         .then((prepared) => {
           owner.controller.signal.throwIfAborted()
-          owner.record.scope.product_id = prepared.product_id
+          if (prepared.product_id) owner.record.scope.product_id = prepared.product_id
           this.transition(owner, 'running', '执行中')
           return prepared
         })

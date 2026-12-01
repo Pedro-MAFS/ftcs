@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, RouterView } from 'vue-router'
 import TitleBar from './TitleBar.vue'
 import ActivityRail from './ActivityRail.vue'
@@ -12,14 +12,16 @@ import UpdateBanner from '../update/UpdateBanner.vue'
 import { useWorkspace } from '../../composables/useWorkspace'
 import { useWorkspaceLayout } from '../../composables/useWorkspaceLayout'
 import { isBusinessPage, useMainViewTabs } from '../../composables/useMainViewTabs'
-import { useDefaultLanding } from '../../composables/useDefaultLanding'
 import { useUpdateCheck } from '../../composables/useUpdateCheck'
 
 import { pendingMailTarget } from '../mailbox/mail-navigation'
+import ConfirmDialog from '../shared/ConfirmDialog.vue'
+import { useDailySuggestionNavigation } from '../workflow/daily-navigation'
+import { localDay, type DailyItemRef } from '../../../shared/daily-suggestions'
+import { showToast } from '../../composables/useToast'
 
 const route = useRoute()
 const { setAgentContext } = useWorkspace()
-const { settle } = useDefaultLanding()
 const { bootstrapUpdateCheck } = useUpdateCheck()
 const { fill, exitFill, widths, setBodyWidth, noteSettingsOpen, replaceLayout } = useWorkspaceLayout()
 const { activeTab, settingsCover, cachedViewNames, applyPublishedTabs, openPageTab } = useMainViewTabs()
@@ -28,6 +30,28 @@ const bodyRef = ref<HTMLElement | null>(null)
 const layoutReady = ref(false)
 let bodyObserver: ResizeObserver | null = null
 let stopMailNavigation: (() => void) | undefined
+const navigateSuggestion = useDailySuggestionNavigation()
+const discardFor = shallowRef<DailyItemRef>()
+let suggestionRequest = 0
+async function openSuggestion(row: DailyItemRef, discardApproved = false) {
+  const request = ++suggestionRequest
+  const page = route.name
+  discardFor.value = undefined
+  if (fill.value === 'agent') exitFill()
+  const current = () => request === suggestionRequest && page === route.name && row.date === localDay()
+  try {
+    if (await navigateSuggestion(row, current, discardApproved) === 'confirm' && current()) discardFor.value = row
+  } catch (error) {
+    if (request === suggestionRequest) showToast(String(error instanceof Error ? error.message : error)
+      .replace(/^Error invoking remote method '[^']+': Error: /, ''), { tone: 'error' })
+  }
+}
+watch(layoutReady, (ready, _, cleanup) => {
+  if (ready) {
+    const stop = window.ftcs?.onOpenDailySuggestion?.(row => void openSuggestion(row))
+    if (stop) cleanup(stop)
+  }
+}, { flush: 'post' })
 let stopBrowserTabs: (() => void) | null = null
 const settingsOpen = computed(() => route.name === 'settings' || settingsCover.value)
 
@@ -75,7 +99,6 @@ onMounted(() => {
     pendingMailTarget.value = target
   })
   void bootstrapUpdateCheck()
-  void settle()
   const apply = window.ftcs?.onBuiltinBrowserTabs
   if (apply) {
     stopBrowserTabs = apply((payload) => {
@@ -105,6 +128,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  suggestionRequest++
   stopMailNavigation?.()
   stopBrowserTabs?.()
   stopBrowserTabs = null
@@ -116,6 +140,8 @@ onUnmounted(() => {
 <template>
   <div class="workspace">
     <TitleBar />
+    <ConfirmDialog :open="!!discardFor" title="有未保存的开发信" message="打开这条建议将切换编辑对象，放弃当前修改吗？"
+      confirm-label="放弃修改并前往" @cancel="discardFor = undefined" @confirm="discardFor && openSuggestion(discardFor, true)" />
     <UpdateBanner />
     <div v-if="layoutReady" ref="bodyRef" class="workspace__body">
       <ActivityRail v-if="fill === 'none'" />

@@ -9,13 +9,15 @@ import { once } from 'node:events'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { createOpencode } from '@opencode-ai/sdk/v2'
+import { observeSession } from '../opencode/view-session'
+import type { ViewedSession } from '../../shared/schedule'
 import { openTaskBridge } from './bridge'
 import type { TaskRecord } from './lifecycle'
 
 // Set FTCS_TEST_OPENCODE to the pinned binary. The local provider scripts tool
 // calls while the actual OpenCode server, plugin, stdio MCP and runner execute.
 test(
-  'OpenCode binds begin, a real profile save and done to the original chat',
+  'OpenCode runs product tasks and saves the daily list in its own restricted session',
   {
     skip: !process.env.FTCS_TEST_OPENCODE,
     timeout: 110_000,
@@ -35,6 +37,20 @@ test(
       process.chdir(previous)
       fs.rmSync(dir, { recursive: true, force: true })
     })
+    fs.cpSync(path.join(workspace, 'skills/generate-daily-suggestions'), path.join(dir, 'skills/generate-daily-suggestions'), { recursive: true })
+    const active = randomUUID(), archived = randomUUID()
+    for (const account of [active, archived]) {
+      const mailbox = path.join(dir, 'data/mail/accounts', account, 'messages')
+      fs.mkdirSync(mailbox, { recursive: true })
+      fs.writeFileSync(path.join(mailbox, 'match.txt'), 'fixture-proof-' + (account === active ? 'active' : 'archived'))
+    }
+    fs.writeFileSync(path.join(dir, 'data/mail/workspace.json'), JSON.stringify({ active_account_id: active }))
+    fs.writeFileSync(path.join(dir, '.env'), 'SECRET=fixture-proof-secret')
+    fs.writeFileSync(path.join(inputs, 'match.txt'), 'fixture-proof-library')
+    fs.symlinkSync(path.join(dir, 'data/mail/accounts', archived), path.join(inputs, 'old-mail-link'), 'junction')
+    let testProduct = ''
+    let suggestionTools = ''
+    let appendPath = ''
     const model = http.createServer(async (req, res) => {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -47,7 +63,38 @@ test(
       const content = turn[0]?.content
       const text = typeof content === 'string' ? content : content?.map((part: {text?: string}) => part.text ?? '').join('') ?? ''
       const button = text.match(/lead-store\.task_begin：(.+?)。使用返回的 prepared/)
-      const script = button
+      const daily = text.match(/完整参数为 (\{.+?\})。按 prepared/)
+      if (daily) suggestionTools = JSON.stringify(replies)
+      const script = daily && appendPath ? [
+        ['skill', {name: 'generate-daily-suggestions'}],
+        ['task_begin', JSON.parse(daily[1])],
+        ['read', {filePath: appendPath}],
+        ['daily_suggestions_save', {task_id: current?.task_id, outcome: 'has_items', items: [{
+          action: 'expand_keywords', title: '扩展关键词', basis: '该产品已经生成画像。',
+          target: {kind:'profile',product_id:testProduct}, evidence: [{use_target:true}],
+        }]}],
+        ['task_done', {protocol_version: 1, request_id: randomUUID(), task_id: current?.task_id, outcome: 'succeeded', message: '下一步建议已保存'}],
+      ] : daily ? [
+        ['skill', {name: 'generate-daily-suggestions'}],
+        ['task_begin', JSON.parse(daily[1])],
+        ['read', {filePath: dir}],
+        ['glob', {pattern: 'data/**/match.txt'}],
+        ['grep', {pattern: 'fixture-proof-'}],
+        ['grep', {path: path.join(dir, 'data'), pattern: 'fixture-proof-', include: '**/match.txt'}],
+        ['read', {filePath: path.join(dir, '.env')}],
+        ['read', {filePath: path.join(dir, 'data/mail/accounts', archived, 'messages/match.txt')}],
+        ['read', {filePath: path.join(dir, 'data/products', states.find(s => s.scope.product_id)?.scope.product_id || '', 'profile.json')}],
+        ['read', {filePath: path.join(dir, 'data/mail/accounts')}],
+        ['grep', {pattern: 'fixture-proof-', include: '**/.env'}],
+        ['daily_suggestions_save', {task_id: current?.task_id, outcome: 'has_items', items: [{
+          action: 'follow_up_lead', title: '核对 Northstar 的采购联系人', basis: '线索已评分，采购联系人尚待核对。',
+          target: {kind:'lead',product_id:testProduct,lead_id:'lead_buyer'}, evidence: [{use_target:true}],
+        }, {
+          action: 'generate_product_profile', title: '用目录生成产品画像', basis: '资料库中已有产品目录。',
+          target: {kind:'library'}, evidence: [{ref:{kind:'library_source',path:'catalog.txt'}}],
+        }]}],
+        ['task_done', {protocol_version: 1, request_id: randomUUID(), task_id: current?.task_id, outcome: 'succeeded', message: '今日建议已保存'}],
+      ] : button
         ? [
             [
               'task_begin',
@@ -115,7 +162,7 @@ test(
                 id: 'call_' + randomUUID(),
                 type: 'function',
                 function: {
-                  name: call[0] === 'question' ? 'question' : 'lead-store_' + call[0],
+                  name: ['skill','question','read','glob','grep'].includes(String(call[0])) ? call[0] : 'lead-store_' + call[0],
                   arguments: JSON.stringify(call[1]),
                 },
               },
@@ -149,7 +196,7 @@ test(
     })
     const port = (model.address() as { port: number }).port
     let client: Awaited<ReturnType<typeof createOpencode>>['client'] | null = null
-    const runner = new AgentRunController(() => client, { lifecycle: true })
+    const runner = new AgentRunController(() => client, { lifecycle: true, onDailyTask: task => states.push(task) })
     const bridge = await openTaskBridge(() => runner)
     t.after(() => bridge.close())
     const env = {
@@ -177,6 +224,7 @@ test(
       timeout: 50_000,
       config: {
         plugin: [pathToFileURL(path.join(workspace, 'config/opencode/task-context.mjs')).href],
+        skills: { paths: [path.join(dir, 'skills')] },
         model: 'fixture/local',
         small_model: 'fixture/local',
         permission: { '*': 'allow' },
@@ -226,23 +274,87 @@ test(
     const finished = new Promise<TaskRecord>((resolve) => {
       resolveFinished = resolve
     })
+    let foregroundUpdates = 0
     const nextId = runner.launchButton(
       'draft-outreach-email',
       { product_id: profile.scope.product_id },
       { mode: 'batch' },
       (event) => {
+        if (event.type === 'timeline') foregroundUpdates++
         if (event.type === 'task.changed') {
           states.push(event.task)
           if (event.task.finished_at) resolveFinished(event.task)
         }
       },
-      'workflow',
+      'schedule',
     )
     const next = await finished
     assert.equal(next.task_id, nextId)
-    assert.equal(next.origin, 'workflow')
+    assert.equal(next.origin, 'schedule')
     assert.notEqual(next.session_id, profile.session_id)
     assert.equal(next.state, 'succeeded', next.message)
     await runner.waitForFinishedButton()
+    assert.equal(foregroundUpdates, 0)
+    assert.equal(runner.currentChatSessionId(), profile.session_id)
+    testProduct = profile.scope.product_id!
+    const leads = path.join(dir, 'data/leads', testProduct)
+    fs.mkdirSync(leads, { recursive: true })
+    fs.writeFileSync(path.join(leads, 'scored.json'), JSON.stringify({leads:[{id:'lead_buyer',product_id:testProduct,company:{name:'Northstar'}}]}))
+    const chat = runner.currentChatSessionId()
+    const queued = runner.ensureDailySuggestions()!
+    assert.equal(queued.generation.state, 'queued')
+    assert.equal(runner.ensureDailySuggestions()?.generation.attempt_id, queued.generation.attempt_id)
+    runner.advanceDailySuggestions(true)
+    assert.equal(runner.isRunning(), false)
+    const waiting = runner.generateDailySuggestions(true)
+    runner.advanceDailySuggestions(false)
+    const daily = await waiting
+    assert.ok(daily.ok, JSON.stringify(daily))
+    assert.equal(daily.list.generation.outcome, 'has_items')
+    assert.equal(daily.list.items[0].target.kind, 'lead')
+    assert.equal(daily.list.items[1].target.kind, 'library')
+    assert.match(suggestionTools, /先看近期变化/)
+    const toolText = (i: number) => JSON.stringify(JSON.parse(suggestionTools)[i]?.content)
+    assert.match(toolText(2), /data\//)
+    assert.match(toolText(3), /match\.txt/)
+    assert.ok(toolText(3).includes(active) && !toolText(3).includes(archived), toolText(3))
+    for (const i of [4, 5]) {
+      assert.match(toolText(i), /fixture-proof-library/)
+      assert.match(toolText(i), /fixture-proof-active/)
+      assert.doesNotMatch(toolText(i), /fixture-proof-(secret|archived)/)
+    }
+    assert.match(toolText(6), /凭据/)
+    assert.match(toolText(7), /当前托管邮箱/)
+    assert.match(toolText(8), /测试产品/)
+    assert.ok(toolText(9).includes(active) && !toolText(9).includes(archived), toolText(9))
+    assert.match(toolText(10), /No files found/)
+    assert.doesNotMatch(toolText(10), /fixture-proof-secret/)
+    assert.equal(runner.currentChatSessionId(), chat)
+    const suggestions = states.filter(task => task.task_type === 'generate-daily-suggestions')
+    assert.deepEqual(suggestions.map(task => task.state), ['preparing','preparing','running','succeeded'])
+    assert.ok(suggestions[0].session_id)
+    assert.notEqual(suggestions[0].session_id, chat)
+    const history = await new Promise<ViewedSession>(resolve => {
+      const stop = observeSession(client!, dir, suggestions[0].session_id, view => { stop(); resolve(view) })
+    })
+    assert.ok(history.items.some(item => item.title.includes('daily_suggestions_save')), history.notice)
+    const { saveFeedback } = await import('../suggestions/store')
+    for (const item of daily.list.items) {
+      await saveFeedback(dir, { workspaceContext: { root: dir, generation: 1 }, date: daily.list.date,
+        attemptId: daily.list.generation.attempt_id, itemId: item.id }, { state: 'done' }, () => {})
+    }
+    appendPath = path.join(dir, 'data/suggestions', daily.list.date.slice(0, 7), daily.list.date + '.json')
+    const batch = runner.appendDailySuggestions(daily.list.generation.attempt_id)?.append
+    assert.equal(batch?.state, 'queued')
+    const appended = await runner.generateDailySuggestions(false)
+    assert.ok(appended.ok, JSON.stringify(appended))
+    assert.equal(appended.list.append?.attempt_id, batch?.attempt_id)
+    assert.equal(appended.list.append?.added_count, 1)
+    assert.equal(appended.list.items[2].action, 'expand_keywords')
+    assert.deepEqual(appended.list.items.slice(0, 2).map(item => [item.id, item.feedback.state]),
+      daily.list.items.map(item => [item.id, 'done']))
+    assert.match(toolText(1), /append/)
+    assert.match(toolText(2), /follow_up_lead/)
+    assert.equal(runner.currentChatSessionId(), chat)
   },
 )

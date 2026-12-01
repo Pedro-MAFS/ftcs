@@ -2,6 +2,8 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from '../components/shared/Icon.vue'
 import SiteDomains from '../components/site/SiteDomains.vue'
+import { pendingRelease } from '../components/workflow/daily-navigation'
+import { showToast } from '../composables/useToast'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceLayout } from '../composables/useWorkspaceLayout'
 import { readSitePage } from './site-page-state'
@@ -332,6 +334,20 @@ type Release = Extract<Awaited<ReturnType<NonNullable<Window['ftcs']>['getSiteRe
 type Pages = Extract<Awaited<ReturnType<NonNullable<Window['ftcs']>['listSitePages']>>, { ok: true }>['value']['projects']
 type Deployment = Extract<Awaited<ReturnType<NonNullable<Window['ftcs']>['getSitePagesStatus']>>, { ok: true }>['value']
 const release = ref<Release | null>(null)
+const records = ref<HTMLElement>()
+watch([pendingRelease, pageState, records], ([pending, state, section]) => {
+  if (!pending || !pageActive || state !== 'ready' || !section) return
+  pendingRelease.value = undefined
+  if (pending.root !== site.value?.workspaceRoot) return
+  const { repo_id, branch, commit_sha } = pending.commit
+  const row = Array.from(section.querySelectorAll<HTMLElement>('[data-commit]')).find(el =>
+    el.dataset.repo === String(repo_id) && el.dataset.branch === branch && el.dataset.commit === commit_sha)
+  if (!row) { showToast('原站点发布记录已不存在'); return }
+  const history = row.closest('details')
+  if (history) history.open = true
+  row.focus({ preventScroll: true })
+  row.scrollIntoView({ block: 'center' })
+}, { flush: 'post' })
 const agentPublishing = ref(false)
 let agentReleaseSequence = 0
 function applyAgentRelease(value: { root: string; running: boolean }) {
@@ -618,6 +634,7 @@ function activatePage() {
   void refreshAll()
 }
 function deactivatePage() {
+  pendingRelease.value = undefined
   pageActive = false
   pageGeneration++
   siteRequest++
@@ -735,17 +752,17 @@ onUnmounted(() => {
         <details v-if="localRun.build.log"><summary>构建日志</summary><pre>{{ localRun.build.log }}</pre></details>
       </div><div v-else class="empty-record">创建站点后可以检查构建。</div>
     </section>
-    <section class="section">
+    <section ref="records" class="section">
       <div class="section-header"><div><h2>发布记录</h2><p>查看网站发布和部署状态</p></div></div>
-      <div v-if="!release?.commitSha && !release?.pending" class="empty-record">暂无发布记录</div>
+      <div v-if="!release?.commitSha && !release?.pending && !release?.history?.length" class="empty-record">暂无发布记录</div>
       <div v-else class="local-panel">
         <div v-if="release?.pending" class="inline-box"><strong>GitHub 提交结果待确认</strong><p>上次请求可能已完成，先检查远端状态，不要重复创建提交。</p><div class="site-actions"><button class="btn secondary" :disabled="publishBusy" @click="recoverRelease">检查提交状态</button></div></div>
         <template v-if="release?.commitSha && release.target">
-          <div class="local-row"><div><strong>GitHub · 已推送</strong><p>{{ release.target.fullName }} · {{ release.target.branch }}</p><p>版本：{{ release.commitSha }}</p></div></div>
+          <div class="local-row" tabindex="-1" :data-repo="release.target.id" :data-branch="release.target.branch" :data-commit="release.commitSha"><div><strong>GitHub · 已推送</strong><p>{{ release.target.fullName }} · {{ release.target.branch }}</p><p>版本：{{ release.commitSha }}</p></div></div>
           <div v-if="release.lastOnline" class="inline-box"><strong>最近确认上线的版本</strong><p>{{ release.lastOnline.project }} · {{ release.lastOnline.commitSha.slice(0, 12) }} · {{ new Date(release.lastOnline.confirmedAt).toLocaleString() }}</p><p>地址：{{ release.lastOnline.url }}。当前线上版本以 Cloudflare 最新状态为准。</p></div>
           <p v-if="deployment?.state === 'success'">默认模板需要在 Cloudflare 构建环境中设置 SITE_URL 并重新部署，才能按正式地址生成 sitemap。</p>
-          <details v-if="release.history?.length"><summary>查看 GitHub 推送记录</summary><p v-for="item in release.history" :key="`${item.target.fullName}-${item.target.branch}-${item.commitSha}`">{{ new Date(item.at).toLocaleString() }} · {{ item.target.fullName }} · {{ item.target.branch }} · {{ item.commitSha.slice(0, 12) }}</p></details>
         </template>
+        <details v-if="release?.history?.length"><summary>查看 GitHub 推送记录</summary><p v-for="item in release.history" tabindex="-1" :data-repo="item.target.id" :data-branch="item.target.branch" :data-commit="item.commitSha" :key="`${item.target.fullName}-${item.target.branch}-${item.commitSha}`">{{ new Date(item.at).toLocaleString() }} · {{ item.target.fullName }} · {{ item.target.branch }} · {{ item.commitSha.slice(0, 12) }}</p></details>
       </div>
     </section>
   </div>

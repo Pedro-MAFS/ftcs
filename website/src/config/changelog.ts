@@ -13,6 +13,17 @@ export const CHANGELOG_STARTED_AT = '0.5.0'
  */
 export const changelogReleases: ChangelogRelease[] = [
   {
+    version: '0.6.6',
+    releasedAt: '2026-12-01',
+    title: 'FTCS Desktop 0.6.6',
+    notes: [
+      '今日工作：打开首页就能看到 AI 根据工作区整理的待办，直达相关页面。处理完清单，还能获取下一步建议。',
+      '定时任务：在首页调整执行时间、查看运行状态和智能体会话。任务撞期时依次执行。',
+      '桌面贸贸：Windows 关窗时可选择后台运行并记住选择；主窗口隐藏或最小化后，悬停贸贸即可查看今日建议。',
+      '修复切换工作区时未提示重启的问题。',
+    ],
+  },
+  {
     version: '0.6.5',
     releasedAt: '2026-11-24',
     title: 'FTCS Desktop 0.6.5',

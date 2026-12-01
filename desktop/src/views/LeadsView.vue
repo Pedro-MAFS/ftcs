@@ -15,7 +15,6 @@ import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
 import WorkflowPlanControl from '../components/workflow/WorkflowPlanControl.vue'
 import WorkflowPlanManageMenu from '../components/workflow/WorkflowPlanManageMenu.vue'
 import WorkflowPlanEditorDialog from '../components/workflow/WorkflowPlanEditorDialog.vue'
-import WorkflowSchedulePanel from '../components/workflow/WorkflowSchedulePanel.vue'
 import LeadDetailDrawer from '../components/shared/LeadDetailDrawer.vue'
 import type { LeadRowDto, LeadsSnapshotDto, WorkflowPlan } from '../types/electron'
 import { buildLeadsCsv, defaultLeadsCsvFileName, matchReasonScreen } from '../utils/leads-export'
@@ -259,16 +258,23 @@ function routeLeadId(): string {
 const appliedLeadQuery = ref('')
 
 function applyLeadQueryFromRoute(): void {
+  if (route.name !== 'leads') return
   const leadId = routeLeadId()
   if (!leadId) {
     appliedLeadQuery.value = ''
     return
   }
-  if (!snapshot.value) return
+  if (snapshot.value?.productId !== activeProductId.value ||
+      (route.query.suggestion && route.query.productId !== activeProductId.value)) return
   if (appliedLeadQuery.value === leadId) return
 
   const row = rows.value.find((r) => r.id === leadId)
   if (row) {
+    if (route.query.suggestion) {
+      if (!matchesFilter(row, activeFilter.value)) activeFilter.value = 'all'
+      if (!matchesRun(row, runFilter.value)) runFilter.value = ''
+      if (!matchesSearch(row, searchQuery.value.trim().toLowerCase())) searchQuery.value = ''
+    }
     openDrawer(row)
     appliedLeadQuery.value = leadId
     return
@@ -786,7 +792,8 @@ watch(activeProductId, () => {
   actionMessage.value = ''
   appliedLeadQuery.value = ''
   closeDrawer()
-  if (route.query.runId || route.query.leadId) {
+  snapshot.value = null
+  if (route.name === 'leads' && (route.query.runId || route.query.leadId) && route.query.productId !== activeProductId.value) {
     router.replace({ name: 'leads', query: {} }).catch(() => undefined)
   }
   void refreshLeads()
@@ -800,10 +807,11 @@ watch(
 )
 
 watch(
-  () => route.query.leadId,
+  [() => route.query.leadId, () => route.query.suggestion],
   () => {
     appliedLeadQuery.value = ''
-    applyLeadQueryFromRoute()
+    if (route.name === 'leads' && route.query.suggestion) void refreshLeads()
+    else applyLeadQueryFromRoute()
   },
 )
 
@@ -961,8 +969,6 @@ onMounted(() => {
       @confirm="onPlanDeleteConfirm"
       @cancel="deleteConfirmOpen = false"
     />
-
-    <WorkflowSchedulePanel :plans="workflowPlans" />
 
     <div class="filter-row">
       <button

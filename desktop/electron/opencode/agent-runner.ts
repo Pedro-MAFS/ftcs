@@ -2,6 +2,7 @@ import { getSettingsSnapshot } from '../settings/settings-service'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { DailySuggestionRunner, suggestionSkill } from '../suggestions/runner'
 import { TaskLifecycle, type Begin, type Done, type TaskRecord, type TaskSkill, isActive } from '../tasks/lifecycle'
 import type { ToolIdentity } from '../tasks/bridge'
 import { listLeadsSnapshot } from '../leads/leads-reader'
@@ -99,7 +100,6 @@ import {
   buildV2QuestionRejectCall,
   buildV2QuestionReplyCall,
   classifyQuestionHttpResult,
-  formatQuestionToolCard,
   resolveAwaitingReplyTimeoutMs,
   type DisplayQuestion,
 } from './awaiting-reply'
@@ -126,31 +126,23 @@ import {
   type ReplyPermissionResult,
 } from './permission-gate'
 import {
-  emptySubagent,
   mergeSubagent,
-  readTaskIdentity,
-  taskResultBody,
   withSubagentStep,
   withoutSubagentStep,
   type AgentSubagent,
   type AgentSubagentStep,
 } from './subagent-timeline'
+import {
+  asRecord, asString, formatMessageError, nowTime,
+  toolPartToTimelineItem, taskToolTimelineItem, COLLAPSE_BODY_CHARS,
+} from './timeline-items'
 import { retryWatchOnStatus } from './retry-watch'
 
-/** 单一时间线条目：保证界面按发生顺序阅读 */
-export type AgentTimelineItem = {
-  id: string
-  kind: 'user' | 'system' | 'assistant' | 'reasoning' | 'tool' | 'error'
-  time: string
-  title: string
-  body: string
-  /** tool 状态 */
-  status?: 'running' | 'done' | 'error'
-  /** 默认折叠长内容（如完整用户指令） */
-  collapsed?: boolean
-  /** task 工具对应的子会话。步骤不进主时间线。 */
-  subagent?: AgentSubagent
-}
+import type { AgentTimelineItem } from '../../shared/agent-timeline'
+export type { AgentTimelineItem } from '../../shared/agent-timeline'
+
+/** 连续处于 retry 超过该时长才自动中止。离开 retry 即释放。 */
+const RETRY_WATCHDOG_MS = 120_000
 
 export type AgentEventPayload =
   | { type: 'session.created' }
@@ -188,10 +180,6 @@ export type AgentEventPayload =
     }
 
 export type AgentEventSink = (event: AgentEventPayload) => void
-
-function nowTime(): string {
-  return new Date().toLocaleTimeString('zh-CN', { hour12: false })
-}
 
 function buildPrompt(bootstrap: BootstrapResult): string {
   const websiteLines =
@@ -574,56 +562,6 @@ async function loadWithGrace<T>(
   return null
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  return value as Record<string, unknown>
-}
-
-function asString(value: unknown): string {
-  return typeof value === 'string' ? value : ''
-}
-
-const COLLAPSE_BODY_CHARS = 400
-/** 连续处于 retry 超过该时长才自动中止。离开 retry 即释放。 */
-const RETRY_WATCHDOG_MS = 120_000
-
-/** 完整序列化工具出入参，不做长度截断；折叠由 UI 的 collapsed 处理 */
-function formatJsonFull(value: unknown): string {
-  if (value == null) return ''
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      try {
-        return JSON.stringify(JSON.parse(trimmed), null, 2)
-      } catch {
-        return value
-      }
-    }
-    return value
-  }
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return ''
-  }
-}
-
-/** 助手消息上的供应商错误（欠费、鉴权失败等）→ 可读文案 */
-function formatMessageError(err: unknown): string {
-  const rec = asRecord(err)
-  if (!rec) return asString(err) || '未知错误'
-  const name = asString(rec.name) || 'Error'
-  const data = asRecord(rec.data)
-  const message = asString(data?.message) || formatJsonFull(rec.data) || '模型调用失败'
-  const lines = [`${name}：${message}`]
-  if (data && data.statusCode != null) lines.push(`HTTP ${String(data.statusCode)}`)
-  const body = asString(data?.responseBody).trim()
-  if (body && !message.includes(body.slice(0, 40))) {
-    lines.push(body.length > 600 ? `${body.slice(0, 600)}…` : body)
-  }
-  return lines.join('\n')
-}
-
 /** session.status retry 事件的 message（形如 {"reason":"insufficient_quota"}）→ 中文可读 */
 function friendlyRetryReason(raw: string): string {
   let reason = raw.trim()
@@ -639,88 +577,6 @@ function friendlyRetryReason(raw: string): string {
     return '触发速率限制（rate_limit）'
   }
   return reason
-}
-
-function toolPartToTimelineItem(part: ToolPart): AgentTimelineItem {
-  if (part.tool === 'task') return taskToolTimelineItem(part)
-  const { state } = part
-  let status: 'running' | 'done' | 'error' = 'running'
-  if (state.status === 'completed') status = 'done'
-  else if (state.status === 'error') status = 'error'
-  const title =
-    status === 'done'
-      ? `工具 · ${part.tool} · 完成`
-      : status === 'error'
-        ? `工具 · ${part.tool} · 失败`
-        : `工具 · ${part.tool}`
-  const detailParts: string[] = []
-  if (state.status === 'running' || state.status === 'completed') {
-    if (state.title) detailParts.push(state.title)
-  }
-  const { _ticket, ...displayInput } = state.input ?? {}
-  const input = formatJsonFull(displayInput)
-  if (input) detailParts.push(`输入:\n${input}`)
-  if (state.status === 'completed') {
-    const out = formatJsonFull(state.output)
-    if (out) detailParts.push(`输出:\n${out}`)
-    const meta = formatJsonFull(state.metadata)
-    if (meta && meta !== out) detailParts.push(`其它:\n${meta}`)
-  }
-  if (state.status === 'error') {
-    detailParts.push(`错误:\n${state.error || '调用失败'}`)
-  }
-  const questionCard = formatQuestionToolCard(
-    part.tool,
-    status,
-    state.input,
-    state.status === 'completed' ? state.output : undefined,
-  )
-  if (questionCard) {
-    return {
-      id: `tool-${part.id}`,
-      kind: 'tool',
-      time: nowTime(),
-      title: questionCard.title,
-      body: questionCard.body,
-      status,
-      collapsed: true,
-    }
-  }
-  const body = detailParts.join('\n\n') || '执行中…'
-  return {
-    id: `tool-${part.id}`,
-    kind: 'tool',
-    time: nowTime(),
-    title,
-    body,
-    status,
-    collapsed: body.length > COLLAPSE_BODY_CHARS,
-  }
-}
-
-function taskToolTimelineItem(part: ToolPart): AgentTimelineItem {
-  const { state } = part
-  const status: 'running' | 'done' | 'error' =
-    state.status === 'completed' ? 'done' : state.status === 'error' ? 'error' : 'running'
-  const identity = readTaskIdentity(state) ?? {
-    sessionId: '',
-    agent: 'general',
-    description:
-      (state.status === 'running' || state.status === 'completed' ? state.title : '') || '子代理',
-  }
-  return {
-    id: `tool-${part.id}`,
-    kind: 'tool',
-    time: nowTime(),
-    title: identity.description,
-    body: taskResultBody(state),
-    status,
-    collapsed: true,
-    subagent: {
-      ...emptySubagent(identity, status === 'running', Date.now()),
-      ...(status === 'done' ? { finishedAt: Date.now() } : {}),
-    },
-  }
 }
 
 function childToolStep(part: ToolPart): AgentSubagentStep {
@@ -874,6 +730,9 @@ export function capDraftOutreachLeadIds(
 
 export interface AgentRunHooks {
   lifecycle?: boolean
+  onAvailabilityChange?: () => void
+  onSuggestionsChange?: () => void
+  onDailyTask?: (record: TaskRecord) => void
   refreshPlaces?: () => Promise<void>
   reloadRuntime?: () => Promise<void>
   siteTool?: (name: string, root: string, stillActive: () => boolean, args: Record<string, unknown>) => Promise<unknown>
@@ -935,6 +794,13 @@ export class AgentRunController {
   private launchAbort?: AbortController
   private buttonRequest?: Begin
   private buttonTaskId?: ReturnType<typeof randomUUID>
+  private scheduledChat?: {
+    id: string | null
+    timeline: TimelineBuilder | null
+    emit: AgentEventSink | null
+    referenceSessionId: string
+    references: ChatReference[]
+  }
   private buttonOrigin: TaskRecord['origin'] = 'button'
   private buttonFinished?: Promise<void>
   private acceptedButton = false
@@ -948,6 +814,11 @@ export class AgentRunController {
   private deadline?: ReturnType<typeof setTimeout>
   private cleanup = Promise.resolve()
   private readonly lifecycle = new TaskLifecycle((record) => {
+    if (record.task_type === suggestionSkill) {
+      const day = this.suggestions.currentDay
+      if (day) this.hooks.onDailyTask?.({ ...record, suggestion_date: day })
+      return
+    }
     if (isActive(record.state)) {
       this.currentEmit?.({ type: 'task.changed', task: record })
       if (record.state === 'running' && !this.deadline) {
@@ -982,6 +853,43 @@ export class AgentRunController {
     this.currentEmit?.({ type: 'task.changed', task: record })
   })
 
+  private readonly suggestions = new DailySuggestionRunner(getWorkspaceRoot, this.lifecycle,
+    () => this.hooks.onSuggestionsChange?.(), task => this.hooks.onDailyTask?.(task))
+  getDailySuggestions() { return this.suggestions.today() ?? null }
+
+  isAgentOccupied() {
+    return this.isRunning() || this.dialogueActive || this.chatLaunching
+  }
+
+  ensureDailySuggestions(retry = false) { return this.suggestions.request(retry) }
+
+  appendDailySuggestions(after: string) { return this.suggestions.request(true, after) }
+
+  withdrawScheduledSuggestions() { this.suggestions.withdrawAutomatic() }
+
+  advanceDailySuggestions(workflowBusy: boolean, serviceError?: () => string | undefined) {
+    this.suggestions.advance(this.getClient(), workflowBusy || this.isAgentOccupied(), serviceError)
+  }
+
+  generateDailySuggestions(workflowBusy = false, serviceError?: () => string | undefined) {
+    return this.suggestions.generate(this.getClient(), workflowBusy || this.isAgentOccupied(), serviceError)
+  }
+
+  stopDailySuggestions(reason: string) { return this.suggestions.stop(reason) }
+
+  guardSuggestionTool(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean) {
+    if (!this.suggestions.owns(context.sessionID)) {
+      if (restricted) throw new Error('建议会话已结束')
+      return { restricted: false }
+    }
+    const scope = this.suggestions.guard(context.sessionID, context.tool, args)
+    return { restricted: true, scope }
+  }
+
+  saveSuggestions(context: ToolIdentity, args: Record<string, unknown>) {
+    return this.suggestions.save(context, args)
+  }
+
   private taskTimeout(task: TaskRecord): number {
     const minute = 60_000
     switch (task.task_type) {
@@ -1000,7 +908,11 @@ export class AgentRunController {
   }
 
   disconnect() {
+    this.scheduledChat = undefined
+    void this.suggestions.cancel('任务服务已断开').catch(error => console.warn(error))
     this.dialogueToken++
+    this.dialogueActive = false
+    this.hooks.onAvailabilityChange?.()
     this.launchAbort?.abort()
     if (this.sessionId) this.lifecycle.interrupt(this.sessionId, 'interrupted', '任务服务已断开')
     this.abort?.abort()
@@ -1012,7 +924,7 @@ export class AgentRunController {
   }
 
   currentChatSessionId(): string | null {
-    return this.sessionId
+    return this.scheduledChat ? this.scheduledChat.id : this.sessionId
   }
 
   async createChatSession(emit: AgentEventSink): Promise<{ ok: boolean; message: string }> {
@@ -1045,6 +957,7 @@ export class AgentRunController {
       return { ok: false, message: error instanceof Error ? error.message : '创建会话失败，请重试' }
     } finally {
       this.creatingSession = false
+      this.hooks.onAvailabilityChange?.()
     }
   }
 
@@ -1087,11 +1000,21 @@ export class AgentRunController {
       try {
         await this.checkTaskEnvironment(request)
         launchAbort.signal.throwIfAborted()
+        if (origin === 'schedule') {
+          this.scheduledChat = { id: this.sessionId, timeline: this.timeline, emit: this.currentEmit,
+            referenceSessionId: this.referenceSessionId, references: this.sessionReferences }
+        }
         this.eventBridge?.stop()
         this.timeline = null
         this.sessionId = null
         const message = `执行技能 ${task_type}。用以下参数调用 lead-store.task_begin：${JSON.stringify(request)}。使用返回的 prepared 执行，最后调用 task_done。`
-        const reply = await this.sendFreeDialogue(message, emit, true)
+        const sink: AgentEventSink = origin === 'schedule'
+          ? event => { if (event.type !== 'timeline') emit(event) }
+          : emit
+        const reply = await this.sendFreeDialogue(message, sink, true, [], session => {
+          launch.session_id = session
+          if (origin === 'schedule') emit({ type: 'task.changed', task: { ...launch } })
+        })
         if (!this.acceptedButton) throw new Error(reply.message || '会话结束前未开始任务')
       } catch (error) {
         if (!this.acceptedButton)
@@ -1099,7 +1022,6 @@ export class AgentRunController {
             type: 'task.changed',
             task: {
               ...launch,
-              session_id: this.sessionId ?? '',
               state: launchAbort.signal.aborted ? 'cancelled' : 'failed',
               revision: 1,
               finished_at: new Date().toISOString(),
@@ -1111,7 +1033,19 @@ export class AgentRunController {
             },
           })
       } finally {
+        const chat = this.scheduledChat
+        if (chat) {
+          this.eventBridge?.stop()
+          this.sessionId = chat.id
+          this.timeline = chat.timeline
+          this.currentEmit = chat.emit
+          this.currentFlush = null
+          this.referenceSessionId = chat.referenceSessionId
+          this.sessionReferences = chat.references
+          this.scheduledChat = undefined
+        }
         this.buttonRequest = undefined
+        this.hooks.onAvailabilityChange?.()
         this.buttonTaskId = undefined
         this.launchAbort = undefined
       }
@@ -1120,6 +1054,8 @@ export class AgentRunController {
   }
 
   async begin(session: string, request: Begin) {
+    if (this.suggestions.owns(session)) return this.suggestions.begin(session, request)
+    if (request.task_type === suggestionSkill) throw new Error('请使用工作区每日建议生成入口')
     if (session !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
       throw new Error('会话已结束')
     const trusted = this.buttonRequest
@@ -1144,6 +1080,7 @@ export class AgentRunController {
   }
 
   authorize(context: ToolIdentity, args: Record<string, unknown>) {
+    if (this.suggestions.owns(context.sessionID)) return this.suggestions.authorize(context, args)
     if (context.sessionID !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
       throw new Error('工具调用不属于当前任务会话')
     const name = context.tool.slice('lead-store_'.length)
@@ -1165,6 +1102,7 @@ export class AgentRunController {
       return task.task_id
     }
     const allowed: Record<TaskSkill, string[]> = {
+      'generate-daily-suggestions': [],
       'extract-product-profile': ['inputs_ensure_dir', 'product_save'],
       'expand-keywords': ['keywords_save'],
       'discover-leads': discoveryWrites,
@@ -1271,6 +1209,7 @@ export class AgentRunController {
   }
 
   async done(session: string, request: Done) {
+    if (this.suggestions.owns(session)) return this.suggestions.done(session, request)
     const record = this.lifecycle.done(session, request, (task) => {
       const pid = task.scope.product_id!
       const wrote = (name: string) => this.completedWrites.has(name)
@@ -1339,6 +1278,7 @@ export class AgentRunController {
   private async checkTaskEnvironment(request: Begin, hasWebsites?: boolean) {
     if (!this.hooks.preflight) return
     const skill = request.task_type
+    if (skill === suggestionSkill) throw new Error('请使用工作区每日建议生成入口')
     if (skill === 'extract-product-profile' && !request.scope.product_id && hasWebsites == null) {
       hasWebsites = !!resolveChatProfileSources(request.parameters.library_sources ?? [], getWorkspaceRoot())
         .websitePaths.length
@@ -1630,11 +1570,12 @@ export class AgentRunController {
   }
 
   isRunning(): boolean {
-    return this.running || !!this.lifecycle.current || !!this.buttonRequest || this.creatingSession
+    return this.suggestions.busy || this.running || !!this.lifecycle.current || !!this.buttonRequest || this.creatingSession
   }
 
   /** 新任务开始：卸掉上一段订阅，并打断进行中的自由回复。不把自由回复记成任务失败。 */
   private beginTaskRun(): AbortSignal {
+    if (this.suggestions.busy) throw new Error('智能体正在生成今日建议')
     this.permissionFailureHandled = false
     this.deferChatStart = false
     this.chatTaskAbort = null
@@ -1707,6 +1648,7 @@ export class AgentRunController {
   /** 聊天启动没创建成功时，别拆掉续聊仍在用的 abort。 */
   private finishTaskRun(): void {
     this.running = false
+    this.hooks.onAvailabilityChange?.()
     if (this.deferChatStart) {
       this.deferChatStart = false
       this.chatTaskAbort = null
@@ -1854,6 +1796,7 @@ export class AgentRunController {
   }
 
   async abortCurrent(): Promise<void> {
+    if (this.suggestions.busy) return this.suggestions.cancel()
     this.launchAbort?.abort()
     if (this.sessionId) this.lifecycle.interrupt(this.sessionId, 'cancelled', '用户已中止')
     this.chatLaunchToken += 1
@@ -1913,12 +1856,13 @@ export class AgentRunController {
     emit: AgentEventSink,
     fromButton = false,
     references: ChatReference[] = [],
+    onSessionCreated?: (id: string) => void,
   ): Promise<SendFreeDialogueResult> {
     if (!text.trim() && !references.length) return { ok: true, message: '', accepted: false }
     const client = this.getClient()
     const plan = planFreeDialogue({
       text,
-      running: this.running || this.creatingSession || (!!this.buttonRequest && !fromButton),
+      running: this.suggestions.busy || this.running || this.creatingSession || (!!this.buttonRequest && !fromButton),
       clientReady: client != null,
       hasSession: Boolean(this.sessionId),
       hasReferences: references.length > 0,
@@ -1969,6 +1913,7 @@ export class AgentRunController {
           )
         }
         this.sessionId = created.data.id
+        onSessionCreated?.(created.data.id)
         timeline.addPrefix({
           id: 'sys-session',
           kind: 'system',
@@ -2065,6 +2010,7 @@ export class AgentRunController {
           this.lifecycle.interrupt(this.sessionId, 'interrupted', '会话已结束')
         this.dialogueActive = false
         this.dialogueStopRequested = false
+        this.hooks.onAvailabilityChange?.()
         if (!this.running) this.abort = null
       }
     }

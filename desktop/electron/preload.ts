@@ -1,3 +1,4 @@
+import type { BackgroundUpdate, CloseChoice, StartupPreferences } from '../shared/background-preferences'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from './ipc/types'
 import type { CloudflareState, CloudflareAction } from './cloudflare/cloudflare-auth'
@@ -296,10 +297,6 @@ const api = {
     disposition: 'completed' | 'skipped',
   ): Promise<BusinessGuideState> =>
     ipcRenderer.invoke(IPC.BUSINESS_GUIDE_MARK, disposition),
-  peekDefaultLanding: (): Promise<{ consumed: boolean }> =>
-    ipcRenderer.invoke(IPC.DEFAULT_LANDING_PEEK),
-  commitDefaultLanding: (): Promise<{ consumed: true }> =>
-    ipcRenderer.invoke(IPC.DEFAULT_LANDING_COMMIT),
   probeEnvironment: (): Promise<EnvProbeResult> =>
     ipcRenderer.invoke(IPC.ONBOARDING_PROBE_ENV),
   installNode: (options?: { forceReinstall?: boolean }): Promise<NodeInstallResult> =>
@@ -394,10 +391,19 @@ const api = {
     ok: boolean
     body: string
   }): Promise<boolean> => ipcRenderer.invoke(IPC.NOTIFY_SHOW_TASK_DONE, input),
-  listWorkflowSchedules: (): Promise<{
-    ok: boolean
-    schedules: import('./schedule/workflow-schedule-types').WorkflowSchedule[]
-  }> => ipcRenderer.invoke(IPC.SCHEDULE_LIST),
+  listWorkflowSchedules: (): Promise<import('../shared/schedule').ScheduleList> => ipcRenderer.invoke(IPC.SCHEDULE_LIST),
+  saveDailySchedule: (context: import('../shared/schedule').ScheduleContext, settings: import('../shared/schedule').DailyScheduleSettings) =>
+    ipcRenderer.invoke(IPC.DAILY_SCHEDULE_SAVE, context, settings),
+  getScheduleHistory: (context: import('../shared/schedule').ScheduleContext, id: string) =>
+    ipcRenderer.invoke(IPC.SCHEDULE_HISTORY, context, id),
+  openScheduleSession: (context: import('../shared/schedule').ScheduleContext, id: string, taskId: string, token: string) =>
+    ipcRenderer.invoke(IPC.SESSION_VIEW_OPEN, context, id, taskId, token),
+  closeScheduleSession: (token: string) => ipcRenderer.invoke(IPC.SESSION_VIEW_CLOSE, token),
+  onScheduleSession: (callback: (view: import('../shared/schedule').SessionViewUpdate) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, view: import('../shared/schedule').SessionViewUpdate) => callback(view)
+    ipcRenderer.on(IPC.SESSION_VIEW_UPDATE, listener)
+    return () => ipcRenderer.removeListener(IPC.SESSION_VIEW_UPDATE, listener)
+  },
   saveWorkflowSchedule: (
     input: import('./schedule/workflow-schedule-types').WorkflowScheduleSaveInput,
   ): Promise<
@@ -409,6 +415,7 @@ const api = {
   ): Promise<{ ok: true } | { ok: false; message: string }> =>
     ipcRenderer.invoke(IPC.SCHEDULE_DELETE, id),
   markWorkflowScheduleRun: (input: {
+    executionId?: string
     scheduleId: string
     skipped?: boolean
     ok?: boolean
@@ -433,8 +440,10 @@ const api = {
       handler(payload)
     }
     ipcRenderer.on(IPC.SCHEDULE_TRIGGER, listener)
+    ipcRenderer.send(IPC.SCHEDULE_RENDERER_READY, true)
     return () => {
       ipcRenderer.removeListener(IPC.SCHEDULE_TRIGGER, listener)
+      ipcRenderer.send(IPC.SCHEDULE_RENDERER_READY, false)
     }
   },
   saveSettings: (
@@ -443,8 +452,23 @@ const api = {
     ipcRenderer.invoke(IPC.SETTINGS_SAVE, input),
   setOpenAtLogin: (
     enabled: boolean,
-  ): Promise<{ ok: boolean; openAtLogin: boolean }> =>
+  ): Promise<{ ok: boolean; openAtLogin: boolean; message?: string }> =>
     ipcRenderer.invoke(IPC.SETTINGS_SET_OPEN_AT_LOGIN, enabled),
+  setBackgroundPreferences: (patch: BackgroundUpdate): Promise<StartupPreferences> =>
+    ipcRenderer.invoke(IPC.SETTINGS_SET_BACKGROUND, patch),
+  onBackgroundPreferences: (callback: (value: StartupPreferences) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: StartupPreferences) => callback(value)
+    ipcRenderer.on(IPC.BACKGROUND_CHANGED, handler)
+    return () => ipcRenderer.removeListener(IPC.BACKGROUND_CHANGED, handler)
+  },
+  onClosePrompt: (callback: (id: number | null) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, id: number | null) => callback(id)
+    ipcRenderer.on(IPC.CLOSE_PROMPT, handler)
+    ipcRenderer.send(IPC.CLOSE_PROMPT)
+    return () => ipcRenderer.removeListener(IPC.CLOSE_PROMPT, handler)
+  },
+  answerClosePrompt: (id: number, action: CloseChoice['action'], remember: boolean) =>
+    ipcRenderer.send(IPC.CLOSE_PROMPT_REPLY, id, action, remember),
   setCloseToTray: (
     enabled: boolean,
   ): Promise<{ ok: boolean; closeToTrayEnabled: boolean }> =>
@@ -457,6 +481,7 @@ const api = {
     intensity: 'low' | 'medium' | 'high',
   ): Promise<{ ok: boolean; exploreIntensity: 'low' | 'medium' | 'high' }> =>
     ipcRenderer.invoke(IPC.SETTINGS_SET_EXPLORE_INTENSITY, intensity),
+  restartInWorkspace: (dir: string): Promise<void> => ipcRenderer.invoke(IPC.SETTINGS_RESTART_WORKSPACE, dir),
   pickWorkspace: (): Promise<{ path: string | null }> =>
     ipcRenderer.invoke(IPC.SETTINGS_PICK_WORKSPACE),
   getPathForFile: (file: File): string => {
@@ -494,6 +519,33 @@ const api = {
     ipcRenderer.invoke(IPC.PROFILE_GENERATE, input),
   abortProfile: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.PROFILE_ABORT),
   createAgentSession: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke(IPC.AGENT_CREATE_SESSION),
+  claimManualWorkflow: (): Promise<string> => ipcRenderer.invoke(IPC.WORKFLOW_CLAIM),
+  releaseManualWorkflow: (id: string) => ipcRenderer.invoke(IPC.WORKFLOW_RELEASE, id),
+  ensureDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_ENSURE),
+  onOpenDailySuggestion: (handler: (ref: import('../shared/daily-suggestions').DailyItemRef) => void) => {
+    let subscribed = true
+    const take = async () => {
+      const ref = await ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_OPEN)
+      if (subscribed && ref) handler(ref)
+    }
+    ipcRenderer.on(IPC.DAILY_SUGGESTIONS_OPEN, take)
+    void take()
+    return () => { subscribed = false; ipcRenderer.removeListener(IPC.DAILY_SUGGESTIONS_OPEN, take) }
+  },
+  appendDailySuggestions: (ref: import('../shared/daily-suggestions').DailyAppendRef) =>
+    ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_APPEND, ref),
+  retryDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_RETRY),
+  onDailySuggestionsChanged: (handler: () => void) => {
+    const listener = () => handler()
+    ipcRenderer.on(IPC.DAILY_SUGGESTIONS_CHANGED, listener)
+    return () => { ipcRenderer.removeListener(IPC.DAILY_SUGGESTIONS_CHANGED, listener) }
+  },
+  resolveDailySuggestionTarget: (ref: import('../shared/daily-suggestions').DailyItemRef) =>
+    ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_RESOLVE, ref),
+  setDailySuggestionFeedback: (ref: import('../shared/daily-suggestions').DailyItemRef, choice: import('../shared/daily-suggestions').FeedbackChoice) =>
+    ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_FEEDBACK, ref, choice),
+  getDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_GET),
+  generateDailySuggestions: () => ipcRenderer.invoke(IPC.DAILY_SUGGESTIONS_GENERATE),
   currentAgentSession: (): Promise<string | null> => ipcRenderer.invoke(IPC.AGENT_CURRENT_SESSION),
   pickAgentReferences: (): Promise<ChatReferenceView[]> => ipcRenderer.invoke(IPC.AGENT_PICK_REFERENCES),
   addAgentReference: (input: { kind: 'library' | 'website' | 'profile'; value: string }): Promise<ChatReferenceView> => ipcRenderer.invoke(IPC.AGENT_ADD_REFERENCE, input),
@@ -593,7 +645,7 @@ const api = {
   approveEmailDraft: (input: ApproveEmailDraftInput): Promise<ApproveEmailDraftResult> =>
     ipcRenderer.invoke(IPC.EMAIL_DRAFT_APPROVE, input),
   taskSnapshot: () => ipcRenderer.invoke(IPC.TASK_SNAPSHOT),
-  launchWorkflowStep: (node: string, productId: string, origin: string) => ipcRenderer.invoke(IPC.WORKFLOW_LAUNCH_STEP, node, productId, origin),
+  launchWorkflowStep: (node: string, productId: string, origin: string, executionId?: string) => ipcRenderer.invoke(IPC.WORKFLOW_LAUNCH_STEP, node, productId, origin, executionId),
   onAgentEvent: (handler: (payload: AgentEventPayload) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: AgentEventPayload) => {
       handler(payload)
