@@ -267,7 +267,11 @@ async function scheduleFlow() {
   window.ftcs = {
     listWorkflowSchedules: async () => ({ ok: true, context, daily, schedules: [], dailyState: state }),
     saveWorkflowSchedule() { throw new Error('意外写入获客计划') },
-    saveDailySchedule: async (ctx, patch) => { check(ctx.root === context.root, 'workspace context'); daily = patch },
+    saveDailySchedule: async (ctx, patch) => {
+      const [savedContext, settings] = structuredClone([ctx, patch])
+      check(savedContext.root === context.root && savedContext.generation === context.generation, 'workspace context')
+      daily = settings
+    },
     onDailySuggestionsChanged(fn) { notify = fn; return () => {} },
     getScheduleHistory: async (ctx, id) => {
       check(ctx.root === context.root && id === task.task_type, 'opened the intended task')

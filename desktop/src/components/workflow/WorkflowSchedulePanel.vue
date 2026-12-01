@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import type {
   WorkflowPlan,
   WorkflowSchedule,
@@ -32,7 +32,7 @@ const closeToTrayEnabled = ref(false)
 const error = ref('')
 const message = ref('')
 const editorOpen = ref(false)
-const editorContext = ref<ScheduleContext>()
+const editorContext = shallowRef<ScheduleContext>()
 const editingId = ref<string | null>(null)
 
 const form = reactive({
