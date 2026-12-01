@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { LocationQueryRaw } from 'vue-router'
 import { createMainViewTabs } from './useMainViewTabs.ts'
-import { landingSectionFromSteps } from './landing-section'
-import type { PipelineStep } from '../types/workspace'
 
 const defaultTitles = ['首页', '资料', '产品画像', '获客探索', '线索库', '邮件审核', '独立站', '邮箱']
 
@@ -21,10 +19,10 @@ function harness() {
 }
 
 describe('useMainViewTabs', () => {
-  it('opens all eight pages without choosing the active page', () => {
+  it('starts on Home with all eight default tabs available', () => {
     const { tabs, pushes } = harness()
     assert.deepEqual(tabs.tabs.value.map((tab) => tab.title), defaultTitles)
-    assert.equal(tabs.activeId.value, null)
+    assert.equal(tabs.activeId.value, 'page:home')
     assert.equal(pushes.length, 0)
   })
 
@@ -40,26 +38,6 @@ describe('useMainViewTabs', () => {
     assert.equal(tabs.tabs.value.filter((tab) => tab.id === 'page:site').length, 1)
     assert.equal(tabs.activeId.value, 'page:site')
     assert.ok(harness().tabs.tabs.value.some((tab) => tab.id === 'page:site'))
-  })
-
-  it('activates the pipeline landing page while keeping all default tabs open', async () => {
-    for (const [completed, expected] of [
-      [[], 'input'],
-      [['input'], 'profile'],
-      [['input', 'keywords'], 'explore'],
-      [['explore'], 'leads'],
-      [['score'], 'leads'],
-      [['email'], 'leads'],
-    ] as const) {
-      const { tabs, pushes } = harness()
-      const steps: PipelineStep[] = completed.map((id) => ({
-        id, label: id, status: 'done', statusLabel: '',
-      }))
-      await tabs.openPageTab(landingSectionFromSteps(steps))
-      assert.equal(tabs.activeId.value, `page:${expected}`)
-      assert.deepEqual(tabs.tabs.value.map((tab) => tab.title), defaultTitles)
-      assert.deepEqual(pushes, [{ name: expected, query: undefined }])
-    }
   })
 
   it('focuses an existing business tab instead of opening a second one', async () => {

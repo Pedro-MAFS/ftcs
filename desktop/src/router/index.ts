@@ -1,4 +1,4 @@
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHashHistory, START_LOCATION } from 'vue-router'
 import WorkspaceLayout from '../components/layout/WorkspaceLayout.vue'
 import HomeView from '../views/HomeView.vue'
 import InputView from '../views/InputView.vue'
@@ -8,7 +8,6 @@ import LeadsView from '../views/LeadsView.vue'
 import EmailView from '../views/EmailView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import SiteView from '../views/SiteView.vue'
-import BootLanding from '../views/BootLanding.vue'
 import EmptyView from '../views/EmptyView.vue'
 import BrowseView from '../views/BrowseView.vue'
 
@@ -19,7 +18,7 @@ const router = createRouter({
       path: '/',
       component: WorkspaceLayout,
       children: [
-        { path: '', name: 'boot', component: BootLanding },
+        { path: '', redirect: { name: 'home' } },
         { path: 'home', name: 'home', component: HomeView },
         { path: 'empty', name: 'empty', component: EmptyView },
         { path: 'browse', name: 'browse', component: BrowseView },
@@ -34,6 +33,10 @@ const router = createRouter({
       ],
     },
   ],
+})
+
+router.beforeEach((to, from) => {
+  if (from === START_LOCATION && to.name !== 'home') return { name: 'home', replace: true }
 })
 
 export default router

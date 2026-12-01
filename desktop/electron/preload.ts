@@ -297,10 +297,6 @@ const api = {
     disposition: 'completed' | 'skipped',
   ): Promise<BusinessGuideState> =>
     ipcRenderer.invoke(IPC.BUSINESS_GUIDE_MARK, disposition),
-  peekDefaultLanding: (): Promise<{ consumed: boolean }> =>
-    ipcRenderer.invoke(IPC.DEFAULT_LANDING_PEEK),
-  commitDefaultLanding: (): Promise<{ consumed: true }> =>
-    ipcRenderer.invoke(IPC.DEFAULT_LANDING_COMMIT),
   probeEnvironment: (): Promise<EnvProbeResult> =>
     ipcRenderer.invoke(IPC.ONBOARDING_PROBE_ENV),
   installNode: (options?: { forceReinstall?: boolean }): Promise<NodeInstallResult> =>

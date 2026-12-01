@@ -12,7 +12,6 @@ import UpdateBanner from '../update/UpdateBanner.vue'
 import { useWorkspace } from '../../composables/useWorkspace'
 import { useWorkspaceLayout } from '../../composables/useWorkspaceLayout'
 import { isBusinessPage, useMainViewTabs } from '../../composables/useMainViewTabs'
-import { useDefaultLanding } from '../../composables/useDefaultLanding'
 import { useUpdateCheck } from '../../composables/useUpdateCheck'
 
 import { pendingMailTarget } from '../mailbox/mail-navigation'
@@ -23,7 +22,6 @@ import { showToast } from '../../composables/useToast'
 
 const route = useRoute()
 const { setAgentContext } = useWorkspace()
-const { settle, landingSettled } = useDefaultLanding()
 const { bootstrapUpdateCheck } = useUpdateCheck()
 const { fill, exitFill, widths, setBodyWidth, noteSettingsOpen, replaceLayout } = useWorkspaceLayout()
 const { activeTab, settingsCover, cachedViewNames, applyPublishedTabs, openPageTab } = useMainViewTabs()
@@ -48,8 +46,8 @@ async function openSuggestion(row: DailyItemRef, discardApproved = false) {
       .replace(/^Error invoking remote method '[^']+': Error: /, ''), { tone: 'error' })
   }
 }
-watch([layoutReady, landingSettled], ([ready, settled], _, cleanup) => {
-  if (ready && settled) {
+watch(layoutReady, (ready, _, cleanup) => {
+  if (ready) {
     const stop = window.ftcs?.onOpenDailySuggestion?.(row => void openSuggestion(row))
     if (stop) cleanup(stop)
   }
@@ -101,7 +99,6 @@ onMounted(() => {
     pendingMailTarget.value = target
   })
   void bootstrapUpdateCheck()
-  void settle()
   const apply = window.ftcs?.onBuiltinBrowserTabs
   if (apply) {
     stopBrowserTabs = apply((payload) => {

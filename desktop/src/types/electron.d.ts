@@ -1046,8 +1046,6 @@ declare global {
       markBusinessGuide: (
         disposition: 'completed' | 'skipped',
       ) => Promise<BusinessGuideState>
-      peekDefaultLanding: () => Promise<{ consumed: boolean }>
-      commitDefaultLanding: () => Promise<{ consumed: true }>
       probeEnvironment: () => Promise<EnvProbeResult>
       installNode: (options?: { forceReinstall?: boolean }) => Promise<NodeInstallResult>
       onNodeInstallProgress: (handler: (progress: NodeInstallProgress) => void) => () => void

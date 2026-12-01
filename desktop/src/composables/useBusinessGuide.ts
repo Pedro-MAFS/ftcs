@@ -1,7 +1,6 @@
 import { nextTick, ref, watch, type Ref } from 'vue'
 import type { Router } from 'vue-router'
 import { useRouter } from 'vue-router'
-import { landingSettled, onLandingSettled } from './useDefaultLanding'
 import { useMainViewTabs } from './useMainViewTabs'
 import { useOnboarding } from './useOnboarding'
 
@@ -82,12 +81,11 @@ export function useBusinessGuide() {
 function armAuto(): void {
   if (armed) return
   armed = true
-  onLandingSettled(() => {
-    void tryAutoShow()
-  })
+  void presentFromStart('auto')
 }
 
 function replay(): void {
+  armed = true
   guideDismissedThisProcess = false
   void presentFromStart('replay')
 }
@@ -123,15 +121,10 @@ function dismissSession(): void {
   visible.value = false
 }
 
-async function tryAutoShow(): Promise<void> {
-  if (visible.value || guideDismissedThisProcess || !landingSettled.value) return
-  await presentFromStart('auto')
-}
-
 async function presentFromStart(reason: 'auto' | 'replay'): Promise<void> {
   const token = ++showToken
   if (reason === 'auto') {
-    if (visible.value || guideDismissedThisProcess || !landingSettled.value) return
+    if (visible.value || guideDismissedThisProcess) return
     const disposition = await readDisposition()
     if (token !== showToken || disposition !== 'pending' || guideDismissedThisProcess) return
   } else {
@@ -141,11 +134,12 @@ async function presentFromStart(reason: 'auto' | 'replay'): Promise<void> {
     const ready = await waitUntilGuideMayShow(token)
     if (!ready || token !== showToken) return
     if (reason === 'auto') {
-      if (guideDismissedThisProcess || !landingSettled.value) return
+      if (guideDismissedThisProcess) return
       const disposition = await readDisposition()
       if (token !== showToken || disposition !== 'pending') return
     }
     if (useOnboarding().open.value) continue
+    if (reason === 'auto' && routerRef?.currentRoute.value.name !== GUIDE_STEPS[0].route) return
     const result = await revealStep(0, token)
     if (result === 'blocked') continue
     return
@@ -168,7 +162,7 @@ async function revealStep(
   const found = await waitForGuide(spec.guide)
   if (token !== showToken) return 'cancelled'
   if (useOnboarding().open.value) return 'blocked'
-  if (!found) {
+  if (!found || router.currentRoute.value.name !== spec.route) {
     visible.value = false
     return 'missing'
   }

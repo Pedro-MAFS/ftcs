@@ -194,8 +194,6 @@ export const IPC = {
   ONBOARDING_PROBE_ENV: 'onboarding:probe-env',
   BUSINESS_GUIDE_GET: 'business-guide:get',
   BUSINESS_GUIDE_MARK: 'business-guide:mark',
-  DEFAULT_LANDING_PEEK: 'default-landing:peek',
-  DEFAULT_LANDING_COMMIT: 'default-landing:commit',
   RUNTIME_INSTALL_NODE: 'runtime:install-node',
   RUNTIME_INSTALL_NODE_PROGRESS: 'runtime:install-node-progress',
   RUNTIME_INSTALL_OPENCODE: 'runtime:install-opencode',
