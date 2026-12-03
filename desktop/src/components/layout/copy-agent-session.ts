@@ -48,6 +48,7 @@ export const SKILL_LABELS: Record<string, string> = {
   'score-and-dedupe': '评分去重',
   'enrich-lead-contacts': '补全联系人',
   'draft-outreach-email': '起草开发信',
+  'translate-mail-message': '邮件翻译',
   'translate-outreach-email': '翻译对照',
   idle: '空闲',
 }

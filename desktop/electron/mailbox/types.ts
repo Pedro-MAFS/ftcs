@@ -133,6 +133,11 @@ export interface TimelinePage {
 }
 export type AttachmentAction = 'open' | 'save'
 export interface MailboxAPI {
+  translations(ctx: Context, account: string, ids: string[]): Promise<Record<string, import('../../shared/mail-translation').MailTranslation | null>>
+  openTranslationSession(ctx: Context, account: string, id: string, attempt: string, token: string): Promise<void>
+  translate(ctx: Context, account: string, id: string, retryAttempt?: string): Promise<import('../../shared/mail-translation').MailTranslation>
+  cancelTranslation(ctx: Context, account: string, id: string, attempt: string): Promise<void>
+  translationChanged(callback: (ctx: Context, account: string, id: string) => void): () => void
   reviewResult(ctx: Context, account: string, slot: ReviewSlot, request: string): Promise<OutreachResult | undefined>
   sendReview(ctx: Context, account: string, input: ReviewSend): Promise<OutreachResult>
   markRead(ctx: Context, account: string, contact: string, ids: string[]): Promise<void>

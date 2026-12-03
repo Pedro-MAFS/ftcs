@@ -13,6 +13,7 @@ defineProps<{
     | 'search'
     | 'play'
     | 'send'
+    | 'languages'
     | 'reply'
     | 'pin'
     | 'pencil'
@@ -70,6 +71,9 @@ defineProps<{
       <path d="M12 22V12" />
       <path d="m3.3 7 7.7 4.4 7.7-4.4" />
       <path d="m7.5 4.2 9 5.2" />
+    </template>
+    <template v-else-if="name === 'languages'">
+      <path d="m5 8 6 6M4 14l6-6 2-4M2 4h12M7 2v2m6 17 4-10 4 10m-6.8-3h5.6" />
     </template>
     <template v-else-if="name === 'paperclip'">
       <path d="m21.4 11.6-9.2 9.2a6 6 0 0 1-8.5-8.5L14 2a4 4 0 1 1 5.7 5.7L9.4 18a2 2 0 0 1-2.8-2.8L16 5.8" />

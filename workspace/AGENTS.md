@@ -45,6 +45,8 @@
 
 每日建议由桌面创建专用会话，使用工作区级任务 generate-daily-suggestions，scope 和 parameters 传空对象。从 prepared 给出的近期变化入手，可按需回看更早的业务记录。通过 daily_suggestions_save 保存当日清单，收到回执后再 task_done。
 
+邮箱气泡发起的单封翻译使用桌面创建的后台会话和 `translate-mail-message` Skill。按桌面绑定的任务参数开始，在 `mail_translation_save` 返回成功回执后结束任务；翻译状态与译文展示在原邮件气泡。
+
 ## 独立站
 
 当前工作区 `website/` 是全局独立站项目，不与产品绑定。根据用户意图自行选择 `build-website` 等技能；不得把工作区其他目录直接引用为站点资源或构建依赖。权限由桌面端和工具规则决定，不能用提示词扩大权限或绕过拒绝。

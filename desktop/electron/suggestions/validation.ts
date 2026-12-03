@@ -306,11 +306,11 @@ export async function validateSuggestions(
   if (unique.size)
     for (const list of history) {
       for (const old of list.items) {
-        if (old.feedback.state === 'pending') continue
+        if (old.feedback.state !== 'done') continue
         const item = unique.get(JSON.stringify([old.action, old.target]))
         if (!item) continue
         if (repeatsEvidence(item, old))
-          throw new InvalidReference('items', '用户已完成或反馈不适用，请核对新事实或移除该项')
+          throw new InvalidReference('items', '用户已完成该事项，请核对新事实或移除该项')
       }
     }
   return [...unique.values()]

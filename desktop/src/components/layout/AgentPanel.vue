@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import ScheduleSession from './ScheduleSession.vue'
+import ExecutionSession from './ExecutionSession.vue'
 import AgentTimeline from './AgentTimeline.vue'
-import { scheduleHistoryView } from '../../composables/useWorkflowSchedules'
+import { executionHistoryView } from '../../composables/useExecutionHistory'
 import Icon from '../shared/Icon.vue'
 import AgentAwaitingReplyCard from './AgentAwaitingReplyCard.vue'
 import AgentPermissionCard from './AgentPermissionCard.vue'
@@ -151,11 +151,11 @@ function onComposerKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) { event.preventDefault(); void onSend() }
 }
 
-const scheduleSession = ref<InstanceType<typeof ScheduleSession> | null>(null)
+const executionSession = ref<InstanceType<typeof ExecutionSession> | null>(null)
 
 function onCopySession(): void {
   if (copySession.isCopying()) return
-  const source = scheduleHistoryView.value ? scheduleSession.value?.copySource : {
+  const source = executionHistoryView.value ? executionSession.value?.copySource : {
     items: agentTimeline.value,
     meta: agentMeta.value,
     skill: agentSkill.value,
@@ -254,7 +254,7 @@ watch(pendingPermission, (pending) => {
     <template v-else>
     <div class="agent-panel__head">
       <div class="agent-panel__title">
-        <i v-if="!scheduleHistoryView"
+        <i v-if="!executionHistoryView"
           class="agent-panel__pulse"
           :class="{
             on: generating && !awaitingUserReply,
@@ -267,7 +267,7 @@ watch(pendingPermission, (pending) => {
         <button
           type="button"
           class="btn-ghost"
-          v-if="!scheduleHistoryView"
+          v-if="!executionHistoryView"
           :disabled="creatingSession || generating || dialogueBusy || !!awaitingUserReply || !!pendingPermission"
           :title="generating || dialogueBusy || awaitingUserReply || pendingPermission ? '请先结束当前任务或回复' : '新建会话'"
           @click="onCreateSession"
@@ -279,12 +279,12 @@ watch(pendingPermission, (pending) => {
           type="button"
           class="btn-ghost"
           aria-label="复制当前会话"
-          :disabled="!!scheduleHistoryView && !scheduleSession?.copySource"
+          :disabled="!!executionHistoryView && !executionSession?.copySource"
           @click="onCopySession"
         >
           复制会话
         </button>
-        <button v-if="scheduleHistoryView" class="btn-ghost" type="button" @click="scheduleHistoryView = null">返回聊天</button>
+        <button v-if="executionHistoryView" class="btn-ghost" type="button" @click="executionHistoryView = null">返回聊天</button>
         <button
           v-if="agentFilled"
           type="button"
@@ -318,19 +318,19 @@ watch(pendingPermission, (pending) => {
       </div>
     </div>
 
-    <ScheduleSession v-if="scheduleHistoryView" ref="scheduleSession" :view="scheduleHistoryView"
-      :key="JSON.stringify([scheduleHistoryView.context, scheduleHistoryView.id])" />
-    <AgentTimeline v-show="!scheduleHistoryView" :items="agentTimeline" :empty-label="emptyTimelineLabel(generating)" />
+    <ExecutionSession v-if="executionHistoryView" ref="executionSession" :view="executionHistoryView"
+      :key="JSON.stringify(executionHistoryView)" />
+    <AgentTimeline v-show="!executionHistoryView" :items="agentTimeline" :empty-label="emptyTimelineLabel(generating)" />
 
     <AgentAwaitingReplyCard
-      v-if="awaitingUserReply" v-show="!scheduleHistoryView"
+      v-if="awaitingUserReply" v-show="!executionHistoryView"
       :key="awaitingCardKey"
       :pending="awaitingUserReply"
     />
 
-    <AgentPermissionCard v-if="pendingPermission" v-show="!scheduleHistoryView" :pending="pendingPermission" />
+    <AgentPermissionCard v-if="pendingPermission" v-show="!executionHistoryView" :pending="pendingPermission" />
 
-    <div v-show="!scheduleHistoryView" class="agent-panel__composer">
+    <div v-show="!executionHistoryView" class="agent-panel__composer">
       <div v-if="mentionQuery" class="mention-list" role="listbox" aria-label="引用资料">
         <p v-if="mentionLoading" class="mention-message">正在读取资料…</p>
         <p v-else-if="!visibleMentions.length" class="mention-message">没有找到匹配的资料。</p>

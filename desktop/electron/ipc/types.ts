@@ -2,6 +2,11 @@ import type { BackgroundPreferences } from '../../shared/background-preferences'
 export type { MainViewLayout } from '../config/main-view-layout'
 
 export const IPC = {
+  MAIL_TRANSLATION_VIEW: 'mailbox:translation-view',
+  MAIL_TRANSLATE: 'mailbox:translate',
+  MAIL_TRANSLATIONS: 'mailbox:translations',
+  MAIL_TRANSLATION_CHANGED: 'mailbox:translation-changed',
+  MAIL_TRANSLATION_CANCEL: 'mailbox:translation-cancel',
   MAILBOX_REVIEW_SEND: 'mailbox:review-send',
   MAILBOX_REVIEW_RESULT: 'mailbox:review-result',
   MAILBOX_MARK_READ: 'mailbox:mark-read',

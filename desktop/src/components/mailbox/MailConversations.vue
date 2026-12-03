@@ -12,6 +12,9 @@ import {
   type TimelineCursor,
 } from '../../../electron/mailbox/types'
 import { showToast } from '../../composables/useToast'
+import { openExecutionHistory } from '../../composables/useExecutionHistory'
+import { useMailTranslations } from './useMailTranslations'
+import MailTranslationBody from './MailTranslationBody.vue'
 import MailComposer from './MailComposer.vue'
 import HtmlMailBody from './HtmlMailBody.vue'
 import { useVisibleMail } from './useVisibleMail'
@@ -373,6 +376,15 @@ async function refresh() {
     if (request === listRequest) listing.value = false
   }
 }
+const { records: translations, collapsed: collapsedTranslations, translate, retry: retryTranslation, cancel: cancelTranslation, toggle: toggleTranslation } =
+  useMailTranslations(api, () => props.snapshot.context, () => props.account, selected, messages)
+function viewTranslation(message: MessageView) {
+  const record = translations.value[message.id]
+  if (record?.session_id) openExecutionHistory({
+    kind: 'mail', id: message.id, name: message.subject ? '邮件翻译 · ' + message.subject : '邮件翻译',
+    context: { ...props.snapshot.context }, account: props.account, attempt: record.attempt_id,
+  })
+}
 const pageActive = ref(true)
 let refreshedForTarget: typeof pendingMailTarget.value
 onActivated(() => {
@@ -551,14 +563,18 @@ onBeforeUnmount(() => {
                 {{ m.outgoing ? '我' : m.from ? addressName(m.from) : '发件人' }} · {{ clock(m.at) }}
               </div>
               <div class="bubble">
-                <button
-                  v-if="m.quoteSource"
-                  class="cite"
-                  type="button"
-                  title="引用回复"
-                  :aria-label="'引用回复：' + m.subject"
-                  @click="editor?.cite(m.quoteSource)"
-                ><Icon name="reply" :size="16" /></button>
+                <div class="cite">
+                  <button type="button" title="翻译为中文" :aria-label="'翻译为中文：' + m.subject" @click="translate(m.id)">
+                    <Icon name="languages" :size="16" />
+                  </button>
+                  <button
+                    v-if="m.quoteSource"
+                    type="button"
+                    title="引用回复"
+                    :aria-label="'引用回复：' + m.subject"
+                    @click="editor?.cite(m.quoteSource)"
+                  ><Icon name="reply" :size="16" /></button>
+                </div>
                 <strong>{{ m.subject }}</strong>
                 <small v-if="m.delivery?.rejected?.length">部分收件人未接受 · {{m.delivery.rejected.join('、')}}</small>
                 <details>
@@ -615,6 +631,8 @@ onBeforeUnmount(() => {
                   >另存为</button>
                   <small v-else>本地不可用</small>
                 </div>
+                <MailTranslationBody v-if="translations[m.id]" :record="translations[m.id]!" :collapsed="collapsedTranslations.has(m.id)"
+                  @history="viewTranslation(m)" @toggle="toggleTranslation(m.id)" @retry="retryTranslation(m.id)" @cancel="cancelTranslation(m.id)" />
                 <div v-if="!m.outgoing && m.unread !== undefined" class="read-state">
                   {{ m.unread ? '未读' : '已读' }}
                 </div>
@@ -1111,7 +1129,6 @@ summary svg {
   top: 50%;
   transform: translateY(-50%);
   width: var(--cite-width);
-  height: 32px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -1129,7 +1146,8 @@ article:focus-within .cite {
   opacity: 1;
   pointer-events: auto;
 }
-.cite:is(:hover, :focus-visible) {
+.cite button { display: grid; place-items: center; width: var(--cite-width); height: 27px; border-radius: 5px; }
+.cite button:is(:hover, :focus-visible) {
   background: var(--bg-hover);
   color: var(--soft-blue);
 }
