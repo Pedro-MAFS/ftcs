@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 export const skills = [
+  'translate-mail-message',
   'generate-daily-suggestions',
   'extract-product-profile',
   'expand-keywords',
@@ -82,7 +83,7 @@ export class TaskLifecycle {
     origin: TaskRecord['origin'],
     request: Begin,
     prepare: (signal: AbortSignal) => Promise<Prepared>,
-    taskId = randomUUID(),
+    taskId: string = randomUUID(),
   ) {
     const key = `${session}/${request.request_id}`
     let entry = this.entries.get(key)

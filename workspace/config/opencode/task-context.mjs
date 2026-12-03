@@ -82,7 +82,7 @@ export const TaskContext = async () => ({
       return
     }
     if (
-      tool !== saveSuggestions &&
+      tool !== 'lead-store_mail_translation_save' && tool !== saveSuggestions &&
       !metered.has(tool) &&
       !siteTools.has(tool) &&
       !lifecycle.has(tool) &&

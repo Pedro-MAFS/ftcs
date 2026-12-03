@@ -425,6 +425,11 @@ export class ImportIndex {
       conversation_contact_ids: row.contacts,
     }
   }
+  translationMessage(id: string) {
+    const row = this.positions.get(id)
+    if (!row) throw new Error('当前邮箱中找不到这封邮件')
+    return this.readRecord(row)
+  }
   attachment(messageId: string, ordinal: number) {
     const row = this.positions.get(this.aliases.get(messageId) ?? messageId)
     const attachment =

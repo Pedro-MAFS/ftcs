@@ -32,6 +32,11 @@ async function call(name: string, data: unknown) {
   }
 }
 export function registerTaskTools(server: McpServer) {
+  server.tool('mail_translation_save', 'Submit the complete translation for the current mailbox task using the original block IDs.', {
+    task_id: z.string().uuid(),
+    blocks: z.array(z.object({ id: z.string().min(1), text: z.string() }).strict()),
+    _ticket: common._ticket,
+  }, data => call('mail_translation_save', data))
   server.tool('daily_suggestions_save', 'Save the suggestions for this task. In prepared.mode=append, submit only new suggestions. A successful receipt confirms the file was saved.', { ...saveSuggestionsShape, _ticket: common._ticket }, data => call('daily_suggestions_save', data))
   for (const [name, description] of [
     ['site_status', 'Read the current FTCS website preview and build status.'],
@@ -53,6 +58,7 @@ export function registerTaskTools(server: McpServer) {
     {
       ...common,
       task_type: z.enum([
+        'translate-mail-message',
         'generate-daily-suggestions',
         'extract-product-profile',
         'expand-keywords',

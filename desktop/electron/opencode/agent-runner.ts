@@ -2,6 +2,7 @@ import { getSettingsSnapshot } from '../settings/settings-service'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { translationSkill, type MailTranslationRunner } from '../mailbox/translation-runner'
 import { DailySuggestionRunner, suggestionSkill } from '../suggestions/runner'
 import { TaskLifecycle, type Begin, type Done, type TaskRecord, type TaskSkill, isActive } from '../tasks/lifecycle'
 import type { ToolIdentity } from '../tasks/bridge'
@@ -729,6 +730,7 @@ export function capDraftOutreachLeadIds(
 }
 
 export interface AgentRunHooks {
+  translations?: MailTranslationRunner
   lifecycle?: boolean
   onAvailabilityChange?: () => void
   onSuggestionsChange?: () => void
@@ -878,12 +880,21 @@ export class AgentRunController {
   stopDailySuggestions(reason: string) { return this.suggestions.stop(reason) }
 
   guardSuggestionTool(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean) {
+    if (this.hooks.translations?.owns(context.sessionID)) {
+      this.hooks.translations.guard(context.sessionID, context.tool, args)
+      return { restricted: true }
+    }
     if (!this.suggestions.owns(context.sessionID)) {
       if (restricted) throw new Error('建议会话已结束')
       return { restricted: false }
     }
     const scope = this.suggestions.guard(context.sessionID, context.tool, args)
     return { restricted: true, scope }
+  }
+
+  saveTranslation(context: ToolIdentity, args: Record<string, unknown>) {
+    if (!this.hooks.translations) throw new Error('邮件翻译服务不可用')
+    return this.hooks.translations.submit(context, args)
   }
 
   saveSuggestions(context: ToolIdentity, args: Record<string, unknown>) {
@@ -909,6 +920,7 @@ export class AgentRunController {
 
   disconnect() {
     this.scheduledChat = undefined
+    this.hooks.translations?.stop('智能体服务已断开')
     void this.suggestions.cancel('任务服务已断开').catch(error => console.warn(error))
     this.dialogueToken++
     this.dialogueActive = false
@@ -1054,6 +1066,8 @@ export class AgentRunController {
   }
 
   async begin(session: string, request: Begin) {
+    if (this.hooks.translations?.owns(session)) return this.hooks.translations.begin(session, request)
+    if (request.task_type === translationSkill) throw new Error('请从邮件气泡发起翻译')
     if (this.suggestions.owns(session)) return this.suggestions.begin(session, request)
     if (request.task_type === suggestionSkill) throw new Error('请使用工作区每日建议生成入口')
     if (session !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
@@ -1080,6 +1094,7 @@ export class AgentRunController {
   }
 
   authorize(context: ToolIdentity, args: Record<string, unknown>) {
+    if (this.hooks.translations?.owns(context.sessionID)) return this.hooks.translations.authorize(context, args)
     if (this.suggestions.owns(context.sessionID)) return this.suggestions.authorize(context, args)
     if (context.sessionID !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
       throw new Error('工具调用不属于当前任务会话')
@@ -1102,6 +1117,7 @@ export class AgentRunController {
       return task.task_id
     }
     const allowed: Record<TaskSkill, string[]> = {
+      'translate-mail-message': [],
       'generate-daily-suggestions': [],
       'extract-product-profile': ['inputs_ensure_dir', 'product_save'],
       'expand-keywords': ['keywords_save'],
@@ -1209,6 +1225,7 @@ export class AgentRunController {
   }
 
   async done(session: string, request: Done) {
+    if (this.hooks.translations?.owns(session)) return this.hooks.translations.done(session, request)
     if (this.suggestions.owns(session)) return this.suggestions.done(session, request)
     const record = this.lifecycle.done(session, request, (task) => {
       const pid = task.scope.product_id!
@@ -1278,6 +1295,7 @@ export class AgentRunController {
   private async checkTaskEnvironment(request: Begin, hasWebsites?: boolean) {
     if (!this.hooks.preflight) return
     const skill = request.task_type
+    if (skill === translationSkill) throw new Error('请从邮件气泡发起翻译')
     if (skill === suggestionSkill) throw new Error('请使用工作区每日建议生成入口')
     if (skill === 'extract-product-profile' && !request.scope.product_id && hasWebsites == null) {
       hasWebsites = !!resolveChatProfileSources(request.parameters.library_sources ?? [], getWorkspaceRoot())
@@ -1570,11 +1588,12 @@ export class AgentRunController {
   }
 
   isRunning(): boolean {
-    return this.suggestions.busy || this.running || !!this.lifecycle.current || !!this.buttonRequest || this.creatingSession
+    return !!this.hooks.translations?.busy || this.suggestions.busy || this.running || !!this.lifecycle.current || !!this.buttonRequest || this.creatingSession
   }
 
   /** 新任务开始：卸掉上一段订阅，并打断进行中的自由回复。不把自由回复记成任务失败。 */
   private beginTaskRun(): AbortSignal {
+    if (this.hooks.translations?.busy) throw new Error('智能体正在翻译邮件')
     if (this.suggestions.busy) throw new Error('智能体正在生成今日建议')
     this.permissionFailureHandled = false
     this.deferChatStart = false
@@ -1796,6 +1815,8 @@ export class AgentRunController {
   }
 
   async abortCurrent(): Promise<void> {
+    // Mail translations have a separate cancellation action on the owning message.
+    if (this.hooks.translations?.busy) return
     if (this.suggestions.busy) return this.suggestions.cancel()
     this.launchAbort?.abort()
     if (this.sessionId) this.lifecycle.interrupt(this.sessionId, 'cancelled', '用户已中止')
@@ -1862,7 +1883,7 @@ export class AgentRunController {
     const client = this.getClient()
     const plan = planFreeDialogue({
       text,
-      running: this.suggestions.busy || this.running || this.creatingSession || (!!this.buttonRequest && !fromButton),
+      running: !!this.hooks.translations?.busy || this.suggestions.busy || this.running || this.creatingSession || (!!this.buttonRequest && !fromButton),
       clientReady: client != null,
       hasSession: Boolean(this.sessionId),
       hasReferences: references.length > 0,

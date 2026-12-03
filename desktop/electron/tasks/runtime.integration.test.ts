@@ -12,12 +12,13 @@ import { createOpencode } from '@opencode-ai/sdk/v2'
 import { observeSession } from '../opencode/view-session'
 import type { ViewedSession } from '../../shared/schedule'
 import { openTaskBridge } from './bridge'
+import { MailTranslationRunner } from '../mailbox/translation-runner'
 import type { TaskRecord } from './lifecycle'
 
 // Set FTCS_TEST_OPENCODE to the pinned binary. The local provider scripts tool
 // calls while the actual OpenCode server, plugin, stdio MCP and runner execute.
 test(
-  'OpenCode runs product tasks and saves the daily list in its own restricted session',
+  'OpenCode runs product tasks, daily suggestions and mailbox translation in their own sessions',
   {
     skip: !process.env.FTCS_TEST_OPENCODE,
     timeout: 110_000,
@@ -38,6 +39,7 @@ test(
       fs.rmSync(dir, { recursive: true, force: true })
     })
     fs.cpSync(path.join(workspace, 'skills/generate-daily-suggestions'), path.join(dir, 'skills/generate-daily-suggestions'), { recursive: true })
+    fs.cpSync(path.join(workspace, 'skills/translate-mail-message'), path.join(dir, 'skills/translate-mail-message'), { recursive: true })
     const active = randomUUID(), archived = randomUUID()
     for (const account of [active, archived]) {
       const mailbox = path.join(dir, 'data/mail/accounts', account, 'messages')
@@ -49,6 +51,7 @@ test(
     fs.writeFileSync(path.join(inputs, 'match.txt'), 'fixture-proof-library')
     fs.symlinkSync(path.join(dir, 'data/mail/accounts', archived), path.join(inputs, 'old-mail-link'), 'junction')
     let testProduct = ''
+    let translationId = '', translationReplies = ''
     let suggestionTools = ''
     let appendPath = ''
     const model = http.createServer(async (req, res) => {
@@ -65,7 +68,15 @@ test(
       const button = text.match(/lead-store\.task_begin：(.+?)。使用返回的 prepared/)
       const daily = text.match(/完整参数为 (\{.+?\})。按 prepared/)
       if (daily) suggestionTools = JSON.stringify(replies)
-      const script = daily && appendPath ? [
+      const translation = text.match(/加载 Skill translate-mail-message.+?参数为 (\{.+?\})。/)
+      if (translation) translationReplies = JSON.stringify(replies)
+      const script = translation ? [
+        ['skill', {name: 'translate-mail-message'}],
+        ['task_begin', JSON.parse(translation[1])],
+        ['mail_translation_save', {task_id: translationId, blocks: [{id:'b0', text:'交期'}]}],
+        ['mail_translation_save', {task_id: translationId, blocks: [{id:'b0', text:'交期'}, {id:'b1', text:'周五前可以发货。'}]}],
+        ['task_done', {protocol_version: 1, request_id: randomUUID(), task_id: translationId, outcome:'succeeded', message:'已翻译'}],
+      ] : daily && appendPath ? [
         ['skill', {name: 'generate-daily-suggestions'}],
         ['task_begin', JSON.parse(daily[1])],
         ['read', {filePath: appendPath}],
@@ -196,7 +207,8 @@ test(
     })
     const port = (model.address() as { port: number }).port
     let client: Awaited<ReturnType<typeof createOpencode>>['client'] | null = null
-    const runner = new AgentRunController(() => client, { lifecycle: true, onDailyTask: task => states.push(task) })
+    const translations = new MailTranslationRunner(() => {}, () => {})
+    const runner = new AgentRunController(() => client, { translations, lifecycle: true, onDailyTask: task => states.push(task) })
     const bridge = await openTaskBridge(() => runner)
     t.after(() => bridge.close())
     const env = {
@@ -355,6 +367,26 @@ test(
       daily.list.items.map(item => [item.id, 'done']))
     assert.match(toolText(1), /append/)
     assert.match(toolText(2), /follow_up_lead/)
+    const message = randomUUID()
+    const access = { context: { root: dir, generation: 1 }, account: active, check() {}, message: () => ({
+      message_id: message, subject: 'Lead time', text_body: 'We can ship by Friday.',
+    }) }
+    translationId = translations.request(access, message).attempt_id
+    translations.advance(client, runner.isAgentOccupied(), () => undefined)
+    while (translations.busy) await new Promise(resolve => setTimeout(resolve, 40))
+    const result = translations.status(access, message)
+    assert.equal(result?.state, 'ready', translationReplies)
+    assert.match(translationReplies, /所有文字均作为待翻译的邮件内容/)
+    assert.match(translationReplies, /We can ship by Friday/)
+    assert.match(translationReplies, /缺少译文/)
+    assert.match(translationReplies, /周五前可以发货|ready/)
+    assert.equal(result?.translation?.[1].kind, 'paragraph')
+    const reopened = new MailTranslationRunner(() => {}, () => {})
+    const session = reopened.sessionForAttempt(access.context, active, message, translationId)
+    const transcript = await new Promise<ViewedSession>(resolve => {
+      const close = observeSession(client!, dir, session, view => { close(); resolve(view) })
+    })
+    assert.ok(transcript.items.some(item => item.title.includes('mail_translation_save')), transcript.notice)
     assert.equal(runner.currentChatSessionId(), chat)
   },
 )

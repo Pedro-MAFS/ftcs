@@ -19,5 +19,6 @@ export interface ViewedSession {
   notice?: string
 }
 export interface SessionViewUpdate extends ViewedSession {
+  closed?: boolean
   token: string
 }

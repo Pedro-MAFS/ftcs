@@ -19,6 +19,7 @@ export interface TaskReceiver {
   noteShellCall?(context: ToolIdentity, args: Record<string, unknown>): void
   noteReadCall?(context: ToolIdentity, args: Record<string, unknown>): void
   guardSuggestionTool?(context: ToolIdentity, args: Record<string, unknown>, restricted: boolean): { restricted: boolean; scope?: SuggestionReadScope }
+  saveTranslation?(context: ToolIdentity, args: Record<string, unknown>): unknown
   saveSuggestions?(context: ToolIdentity, args: Record<string, unknown>): Promise<unknown>
   siteTool?(context: ToolIdentity, name: string, args: Record<string, unknown>): Promise<unknown>
 }
@@ -38,7 +39,7 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
       res.end(JSON.stringify(data))
     }
     const lifecycle = req.url === '/task_begin' || req.url === '/task_done'
-    if (req.method !== 'POST' || (!lifecycle && !['/before', '/guard', '/execute', '/commit', '/site_execute', '/daily_suggestions_save'].includes(req.url ?? '')))
+    if (req.method !== 'POST' || (!lifecycle && !['/before', '/guard', '/execute', '/commit', '/site_execute', '/mail_translation_save', '/daily_suggestions_save'].includes(req.url ?? '')))
       return reply(404, {})
     if (req.headers.authorization !== `Bearer ${(req.url === '/before' || req.url === '/guard') ? pluginKey : mcpKey}`)
       return reply(403, {})
@@ -92,6 +93,12 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
         ticket.identity.tool !== `lead-store_${req.url === '/execute' || req.url === '/site_execute' ? request.name : req.url!.slice(1)}`
       )
         throw new Error('无效会话凭据')
+      if (req.url === '/mail_translation_save') {
+        const handler = receiver()
+        if (!handler.saveTranslation || !ticket.identity.taskID || request.task_id !== ticket.identity.taskID)
+          throw new Error('翻译任务与保存凭据不匹配')
+        return reply(200, await handler.saveTranslation(ticket.identity, request))
+      }
       if (req.url === '/daily_suggestions_save') {
         const handler = receiver()
         if (!handler.saveSuggestions || !ticket.identity.taskID || request.task_id !== ticket.identity.taskID)

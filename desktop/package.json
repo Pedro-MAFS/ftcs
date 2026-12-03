@@ -32,6 +32,7 @@
     "html-to-text": "10.0.1",
     "ignore": "^7.0.14",
     "imapflow": "^2.12.1",
+    "jsdom": "^26.1.0",
     "mailparser": "^3.14.5",
     "nodemailer": "^10.6.0",
     "sanitize-html": "^2.18.2",
@@ -41,6 +42,7 @@
     "vue-router": "^4.5.0"
   },
   "devDependencies": {
+    "@types/jsdom": "^21.1.7",
     "@types/mailparser": "^3.9.0",
     "@types/nodemailer": "^8.0.2",
     "@types/sanitize-html": "^2.16.2",

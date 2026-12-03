@@ -51,6 +51,7 @@ export class MailboxService {
       = { verify, imapClient, importFolder },
     private notifications?: { show(target: MailTarget, sender: string, count: number): void; clear(): void },
     private authorizeGmail?: (signal: AbortSignal, hint?: string) => Promise<{ settings: AccountSettings; tokens: GmailTokens }>,
+    private stopTranslations?: () => void,
   ) {}
   private gmailFlow?: AbortController
   private refreshing?: Promise<MailCredential>
@@ -134,9 +135,12 @@ export class MailboxService {
   private folder(dir: string, role: FolderRole) {
     return read<Folder>(path.join(dir, 'sync', role + '.json'))
   }
-  private async reader(ctx: Context, id: string) {
+  checkAccount(ctx: Context, id: string) {
     this.check(ctx)
     if (!id || this.state().active_account_id !== id) throw new Error('邮箱账号已改变。')
+  }
+  private async reader(ctx: Context, id: string) {
+    this.checkAccount(ctx, id)
     if (this.index) return this.index
     if (!this.loading) {
       const dir = accountDir(this.base(), id)
@@ -257,6 +261,12 @@ export class MailboxService {
         throw new Error('未知的撰写操作。')
     }
   }
+  async translationAccess(context: Context, account: string) {
+    const index = await this.reader(context, account)
+    const check = () => this.check(context)
+    check()
+    return { context, account, check, message: (id: string) => { check(); return index.translationMessage(id) } }
+  }
   async attachment(ctx: Context, account: string, messageId: string, ordinal: number) {
     const index = await this.reader(ctx, account)
     const current = () => this.check(ctx)
@@ -329,6 +339,7 @@ export class MailboxService {
     }
   }
   stop() {
+    this.stopTranslations?.()
     this.gmailFlow?.abort()
     this.gmailFlow = undefined
     this.refreshing = undefined

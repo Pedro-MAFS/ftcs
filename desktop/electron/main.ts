@@ -2,6 +2,7 @@ import { openAttachment, saveAttachment } from './mailbox/attachments'
 import { withEmailDraftWrite } from '../../workspace/mcp-servers/lead-store/src/outreach-binding'
 import { approveForDelivery } from './emails/outreach-review'
 import { authorizeGmail } from './mailbox/gmail-auth'
+import { MailTranslationRunner } from './mailbox/translation-runner'
 import { MailboxService } from './mailbox/service'
 import { safeStorage } from 'electron'
 import { mailNotifications } from './notify/mail-notifications'
@@ -327,6 +328,10 @@ async function flushMailDrafts() {
     await Promise.all(pending)
   })()`)
 }
+const translations = new MailTranslationRunner((access, id) => {
+  const contents = mainWindow?.webContents
+  if (contents && !contents.isDestroyed()) contents.send(IPC.MAIL_TRANSLATION_CHANGED, access.context, access.account, id)
+}, wakeWorkflowScheduler)
 const mailbox = new MailboxService(getWorkspaceRoot, {
   get dir() { return path.join(app.getPath('userData'), 'mail-credentials') },
   encrypt(value) {
@@ -336,7 +341,14 @@ const mailbox = new MailboxService(getWorkspaceRoot, {
   },
   decrypt: value => safeStorage.decryptString(value),
 }, () => mainWindow?.webContents.send(IPC.MAILBOX_CHANGED), undefined, mailNotifications(() => mainWindow),
-  (signal, hint) => authorizeGmail(url => shell.openExternal(url), signal, hint))
+  (signal, hint) => authorizeGmail(url => shell.openExternal(url), signal, hint),
+  () => {
+    if (viewedSession?.mail) {
+      mainWindow?.webContents.send(IPC.SESSION_VIEW_UPDATE, { token: viewedSession.token, items: [], closed: true })
+      closeViewedSession()
+    }
+    translations.stop('邮箱已关闭或发生切换')
+  })
 
 const siteRuntime = new SiteRuntime(resolveConfiguredNode, getWorkspaceRoot, snapshot => {
   if (snapshot.preview.state !== 'running') clearVerifiedPreviewTargets()
@@ -474,12 +486,14 @@ function checkDailySuggestions(request: boolean, workflowBusy: boolean) {
   const runner = getAgentRunner()
   if (request) runner.ensureDailySuggestions()
   else runner.withdrawScheduledSuggestions()
+  translations.advance(runtime?.getClient() ?? null, workflowBusy || runner.isAgentOccupied(), suggestionServiceError)
   runner.advanceDailySuggestions(workflowBusy, suggestionServiceError)
 }
 
 function getAgentRunner(): AgentRunController {
   if (!agentRunner) {
     agentRunner = new AgentRunController(() => runtime?.getClient() ?? null, {
+      translations,
       reloadRuntime: reloadOpenCodeRuntime,
       preflight: (kind, options) => runAgentPreflight(kind, { runtime, isAgentRunning: () => false }, options),
       refreshPlaces: () => runtime ? runtime.refreshPlacesMcp() : Promise.reject(new Error('服务未就绪')),
@@ -596,7 +610,17 @@ function getWindowOptions(): BrowserWindowConstructorOptions {
   return options
 }
 
-let viewedSession: { token: string; stop: () => void } | undefined
+let viewedSession: { token: string; mail: boolean; stop: () => void } | undefined
+function openViewedSession(sender: Electron.WebContents, directory: string, session: string, token: string, mail: boolean) {
+  const client = runtime?.getClient()
+  if (!client) throw new Error('智能体服务尚未连接')
+  closeViewedSession()
+  const generation = workspaceGeneration
+  viewedSession = { token, mail, stop: observeSession(client, directory, session, update => {
+    if (viewedSession?.token === token && generation === workspaceGeneration && !sender.isDestroyed())
+      sender.send(IPC.SESSION_VIEW_UPDATE, { token, ...update })
+  }) }
+}
 function closeViewedSession() {
   viewedSession?.stop()
   viewedSession = undefined
@@ -954,6 +978,22 @@ function registerIpcHandlers(): void {
     if (!mainWindow || e.sender !== mainWindow.webContents || e.senderFrame !== e.sender.mainFrame)
       throw new Error('仅允许从工作区窗口访问。')
   }
+  ipcMain.handle(IPC.MAIL_TRANSLATIONS, async (event, ctx, account, ids) => {
+    checkWorkspaceSender(event)
+    if (!Array.isArray(ids) || ids.length > 200) throw new Error('无效的邮件列表')
+    const access = await mailbox.translationAccess(ctx, account)
+    return Object.fromEntries(ids.map(id => [id, translations.status(access, id)]))
+  })
+  ipcMain.handle(IPC.MAIL_TRANSLATE, async (event, ctx, account, id) => {
+    checkWorkspaceSender(event)
+    if (switchingWorkspace || isCleaningUp) throw new Error('工作区正在关闭')
+    const access = await mailbox.translationAccess(ctx, account)
+    translations.request(access, id)
+  })
+  ipcMain.handle(IPC.MAIL_TRANSLATION_CANCEL, async (event, ctx, account, id, attempt) => {
+    checkWorkspaceSender(event)
+    translations.cancel(await mailbox.translationAccess(ctx, account), id, attempt)
+  })
   ipcMain.handle(IPC.MAILBOX_REVIEW_SEND, (event, ctx, account, input) => {
     checkWorkspaceSender(event)
     return mailbox.sendReview(ctx, account, input, approveForDelivery)
@@ -1550,14 +1590,14 @@ function registerIpcHandlers(): void {
     checkWorkspaceSender(event)
     checkScheduleContext(context)
     const task = scheduleTasks(id, getTaskJournal().snapshot()).find(row => row.task_id === taskId)
-    const client = runtime?.getClient()
     if (!task?.session_id) throw new Error('这次执行没有可打开的会话')
-    if (!client) throw new Error('智能体服务尚未连接')
-    closeViewedSession()
-    viewedSession = { token, stop: observeSession(client, context.root, task.session_id, update => {
-      if (viewedSession?.token === token && workspaceGeneration === context.generation && !event.sender.isDestroyed())
-        event.sender.send(IPC.SESSION_VIEW_UPDATE, { token, ...update })
-    }) }
+    openViewedSession(event.sender, context.root, task.session_id, token, false)
+  })
+  ipcMain.handle(IPC.MAIL_TRANSLATION_VIEW, (event, ctx, account, message, attempt, token) => {
+    checkWorkspaceSender(event)
+    mailbox.checkAccount(ctx, account)
+    const session = translations.sessionForAttempt(ctx, account, message, attempt)
+    openViewedSession(event.sender, ctx.root, session, token, true)
   })
   ipcMain.handle(IPC.SESSION_VIEW_CLOSE, (event, token: string) => {
     checkWorkspaceSender(event)
