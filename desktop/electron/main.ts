@@ -262,6 +262,23 @@ import {
 import { applyExploreIntensity } from './explore/explore-intensity'
 import { installConsoleLogging } from './logging/console-log'
 
+if (!app.requestSingleInstanceLock()) {
+  process.exit(0)
+}
+
+let mainWindow: BrowserWindow | null = null
+let mainWindowReady = false
+let pendingForegroundLaunch = false
+/** Electron 不会 await before-quit；需要 preventDefault + 二次 quit */
+let isCleaningUp = false
+/** 托盘「退出」或真正退出时为 true，此时允许窗口 close 销毁 */
+let isQuitting = false
+
+// 在首次 await 前监听，保留主窗口尚未就绪时的唤醒请求。
+app.on('second-instance', (_event, argv) => {
+  if (!argv.includes('--hidden')) void activateMainWindow()
+})
+
 const desktopLog = installConsoleLogging(path.join(app.getPath('userData'), 'logs'))
 
 // 尽早加载 desktop/.env（electron-vite 不会把 FTCS_* 写入 process.env）
@@ -300,7 +317,6 @@ try {
   console.error('[builtin-browser] 内部调试端口没有绑上', err)
 }
 
-let mainWindow: BrowserWindow | null = null
 async function flushMailDrafts() {
   const contents = mainWindow?.webContents
   if (!contents || contents.isDestroyed() || contents.isCrashed() || contents.isLoadingMainFrame()) return
@@ -356,10 +372,6 @@ const siteAgentActions = new SiteAgentActions({
 let runtime: OpenCodeRuntime | null = null
 let agentRunner: AgentRunController | null = null
 const chatReferences = new ChatReferenceRegistry()
-/** Electron 不会 await before-quit；需要 preventDefault + 二次 quit */
-let isCleaningUp = false
-/** 托盘「退出」或真正退出时为 true，此时允许窗口 close 销毁 */
-let isQuitting = false
 /** 登录自启 / --hidden：创建后不强制 show */
 let startHidden = false
 const windowsBackground = process.platform === 'win32'
@@ -590,7 +602,22 @@ function closeViewedSession() {
   viewedSession = undefined
 }
 
+async function activateMainWindow(): Promise<void> {
+  if (isCleaningUp) return
+  // macOS 关掉最后一个窗口后，应用仍可从 Dock 或再次启动来唤醒。
+  if (process.platform === 'darwin' && mainWindow?.isDestroyed()) {
+    isQuitting = false
+    startHidden = false
+    background.windowVisibilityChanged(true)
+    await createWindow()
+  } else if (!isQuitting) {
+    if (mainWindowReady) showMainWindow(mainWindow)
+    else pendingForegroundLaunch = true
+  }
+}
+
 async function createWindow(): Promise<void> {
+  mainWindowReady = false
   mainWindow = allowCreatedWebContentsDuring(() => new BrowserWindow(getWindowOptions()))
   const win = mainWindow
   function detachRenderer() {
@@ -619,14 +646,18 @@ async function createWindow(): Promise<void> {
   let shown = false
   const showOnce = (reason: string): void => {
     if (shown || win.isDestroyed()) return
-    if (startHidden || (windowsBackground && background.state !== 'foreground')) {
-      shown = true
+    shown = true
+    mainWindowReady = true
+    if (pendingForegroundLaunch) {
+      pendingForegroundLaunch = false
+      showMainWindow(win)
+    } else if (startHidden || (windowsBackground && background.state !== 'foreground')) {
       console.log('[window] keep hidden (tray / login)', reason)
       return
+    } else {
+      win.show()
     }
-    shown = true
     console.log('[window] show', reason)
-    win.show()
     if (process.platform === 'win32') {
       forceWin32WindowPaint(win)
     }
@@ -2599,15 +2630,7 @@ app.whenReady().then(async () => {
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
   })
 
-  app.on('activate', async () => {
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      startHidden = false
-      background.windowVisibilityChanged(true)
-      await createWindow()
-    } else {
-      showMainWindow(mainWindow)
-    }
-  })
+  app.on('activate', activateMainWindow)
 })
 
 app.on('window-all-closed', () => {
