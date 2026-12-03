@@ -104,7 +104,7 @@ import type {
 const mailbox: import('./mailbox/types').MailboxAPI = {
   openTranslationSession: (ctx, account, id, attempt, token) => ipcRenderer.invoke(IPC.MAIL_TRANSLATION_VIEW, ctx, account, id, attempt, token),
   translations: (ctx, account, ids) => ipcRenderer.invoke(IPC.MAIL_TRANSLATIONS, ctx, account, ids),
-  translate: (ctx, account, id) => ipcRenderer.invoke(IPC.MAIL_TRANSLATE, ctx, account, id),
+  translate: (ctx, account, id, retryAttempt) => ipcRenderer.invoke(IPC.MAIL_TRANSLATE, ctx, account, id, retryAttempt),
   cancelTranslation: (ctx, account, id, attempt) => ipcRenderer.invoke(IPC.MAIL_TRANSLATION_CANCEL, ctx, account, id, attempt),
   translationChanged(callback) {
     const listener = (_: Electron.IpcRendererEvent, ...args: Parameters<typeof callback>) => callback(...args)

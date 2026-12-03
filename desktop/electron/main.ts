@@ -984,11 +984,11 @@ function registerIpcHandlers(): void {
     const access = await mailbox.translationAccess(ctx, account)
     return Object.fromEntries(ids.map(id => [id, translations.status(access, id)]))
   })
-  ipcMain.handle(IPC.MAIL_TRANSLATE, async (event, ctx, account, id) => {
+  ipcMain.handle(IPC.MAIL_TRANSLATE, async (event, ctx, account, id, retryAttempt) => {
     checkWorkspaceSender(event)
     if (switchingWorkspace || isCleaningUp) throw new Error('工作区正在关闭')
     const access = await mailbox.translationAccess(ctx, account)
-    translations.request(access, id)
+    return translations.request(access, id, retryAttempt)
   })
   ipcMain.handle(IPC.MAIL_TRANSLATION_CANCEL, async (event, ctx, account, id, attempt) => {
     checkWorkspaceSender(event)

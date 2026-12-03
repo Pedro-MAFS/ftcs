@@ -376,8 +376,8 @@ async function refresh() {
     if (request === listRequest) listing.value = false
   }
 }
-const { records: translations, collapsed: collapsedTranslations, translate, cancel: cancelTranslation, toggle: toggleTranslation } =
-  useMailTranslations(api, () => props.snapshot.context, () => props.account, messages)
+const { records: translations, collapsed: collapsedTranslations, translate, retry: retryTranslation, cancel: cancelTranslation, toggle: toggleTranslation } =
+  useMailTranslations(api, () => props.snapshot.context, () => props.account, selected, messages)
 function viewTranslation(message: MessageView) {
   const record = translations.value[message.id]
   if (record?.session_id) openExecutionHistory({
@@ -632,7 +632,7 @@ onBeforeUnmount(() => {
                   <small v-else>本地不可用</small>
                 </div>
                 <MailTranslationBody v-if="translations[m.id]" :record="translations[m.id]!" :collapsed="collapsedTranslations.has(m.id)"
-                  @history="viewTranslation(m)" @toggle="toggleTranslation(m.id)" @retry="translate(m.id)" @cancel="cancelTranslation(m.id)" />
+                  @history="viewTranslation(m)" @toggle="toggleTranslation(m.id)" @retry="retryTranslation(m.id)" @cancel="cancelTranslation(m.id)" />
                 <div v-if="!m.outgoing && m.unread !== undefined" class="read-state">
                   {{ m.unread ? '未读' : '已读' }}
                 </div>

@@ -47,13 +47,15 @@ test('new process recovers interrupted work on demand, isolates accounts and reu
   assert.equal(runner.status({...access, account:randomUUID()},message), null)
   const reopened = new MailTranslationRunner(() => {}, () => {})
   assert.equal(reopened.status(access,message)?.state, 'interrupted')
-  const fresh = reopened.request(access,message)
+  assert.equal(reopened.request(access, message).state, 'interrupted')
+  const fresh = reopened.request(access,message,old.attempt_id)
   assert.notEqual(fresh.attempt_id, old.attempt_id)
   reopened.cancel(access,message,old.attempt_id)
   assert.equal(reopened.status(access,message)?.state,'queued')
   reopened.cancel(access,message,fresh.attempt_id)
   assert.equal(reopened.status(access,message)?.state,'cancelled')
-  const again = reopened.request(access,message)
+  assert.equal(reopened.request(access, message, old.attempt_id).state, 'cancelled')
+  const again = reopened.request(access,message,fresh.attempt_id)
   assert.notEqual(again.attempt_id,fresh.attempt_id)
   source.subject = 'Revised price'
   assert.equal(reopened.status(access,message),null)
@@ -79,8 +81,8 @@ test('cancel invalidates active MCP tickets; save survives late failures and pro
     },
     abort: async () => { end() },
   } } as unknown as OpencodeClient
-  const start = async () => {
-    const attempt = runner.request(access,message).attempt_id
+  const start = async (retryAttempt?: string) => {
+    const attempt = runner.request(access,message,retryAttempt).attempt_id
     assert.equal(runner.status(access, message)?.session_id, undefined)
     runner.advance(client,true,() => undefined)
     assert.equal(runner.status(access,message)?.state,'queued')
@@ -99,7 +101,7 @@ test('cancel invalidates active MCP tickets; save survives late failures and pro
   session = randomUUID()
   prompt = new Promise(resolve => { notified = resolve })
   assert.equal(runner.sessionForAttempt(access.context, access.account, message, first.taskID), first.sessionID)
-  const second = await start()
+  const second = await start(first.taskID)
   assert.throws(() => runner.sessionForAttempt(access.context, access.account, message, first.taskID), /已重新翻译/)
   assert.throws(() => runner.sessionForAttempt(access.context, randomUUID(), message, second.taskID), /没有可查看的会话/)
   assert.throws(() => runner.submit(first,{task_id:first.taskID,blocks:[]}), /失效/)

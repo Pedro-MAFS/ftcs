@@ -75,9 +75,9 @@ export class MailTranslationRunner {
     return job.record
   }
 
-  request(access: TranslationAccess, id: string) {
+  request(access: TranslationAccess, id: string, retryAttempt?: string) {
     const existing = this.status(access, id)
-    if (existing && (existing.state === 'ready' || active(existing.state))) return existing
+    if (existing && (existing.attempt_id !== retryAttempt || existing.state === 'ready' || active(existing.state))) return existing
     access.check()
     const file = this.file(access.context, access.account, id)
     const source = translationSource(access.message(id))
