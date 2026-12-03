@@ -53,16 +53,12 @@ test('save checks references, preserves feedback on retry, and advances only a s
   assert.equal(attempt.current().generation.state, 'running')
   assert.equal((await submit([item, item])).item_count, 1)
   const list = attempt.current()
-  list.items[0].feedback = { state: 'not_applicable', reason: '同事跟进' }
+  list.items[0].feedback = { state: 'not_applicable', reason: '明天再提醒' }
   write('data/suggestions/2026-11/2026-11-28.json', list)
   assert.equal((await submit([])).already_saved, true)
   assert.deepEqual(attempt.finish('cancelled', '迟到取消'), list)
   const next = new SuggestionAttempt(root, '2026-11-29')
   assert.equal(next.begin().coverage_from, ctx.coverage_through)
-  await assert.rejects(
-    next.submit({ task_id, outcome: 'has_items', items: [item] }, () => {}),
-    /不适用/,
-  )
   write('data/mail/workspace.json', { active_account_id: randomUUID() })
   await assert.rejects(
     next.submit({ task_id, outcome: 'has_items', items: [item] }, () => {}),
@@ -76,8 +72,15 @@ test('save checks references, preserves feedback on retry, and advances only a s
     next.submit({ task_id, outcome: 'nothing_due', items: [] }, () => {}),
     /替换/,
   )
-  await retry.submit({ task_id, outcome: 'nothing_due', items: [] }, () => {})
-  assert.equal(readList(root, retry.day)?.generation.outcome, 'nothing_due')
+  assert.equal((await retry.submit({ task_id, outcome: 'has_items', items: [item] }, () => {})).item_count, 1)
+  assert.equal(readList(root, retry.day)?.items[0].feedback.state, 'pending')
+  assert.equal(readList(root, attempt.day)?.items[0].feedback.reason, '明天再提醒')
+  const completed = retry.current()
+  completed.items[0].feedback = { state: 'done' }
+  write('data/suggestions/2026-11/2026-11-29.json', completed)
+  const later = new SuggestionAttempt(root, '2026-11-30')
+  later.begin()
+  await assert.rejects(later.submit({ task_id, outcome: 'has_items', items: [item] }, () => {}), /已完成/)
 })
 
 test('new workspace recommendations can advance from uploading materials to generating a profile', async t => {
