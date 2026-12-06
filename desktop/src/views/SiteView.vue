@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from '../components/shared/Icon.vue'
+import SiteSearchConsole from '../components/site/SiteSearchConsole.vue'
 import SiteDomains from '../components/site/SiteDomains.vue'
 import { pendingRelease } from '../components/workflow/daily-navigation'
 import { showToast } from '../composables/useToast'
@@ -21,10 +22,10 @@ let connectionRevision = 0
 const site = ref<SiteState | null>(null)
 const { agentPrompt } = useWorkspace()
 const { fill, agentCollapsed, toggleAgentCollapsed, exitFill } = useWorkspaceLayout()
-async function editWithAgent() {
+async function editWithAgent(prompt?: string) {
   if (fill.value === 'main') exitFill()
   if (agentCollapsed.value && fill.value === 'none') toggleAgentCollapsed()
-  if (!agentPrompt.value.trim()) agentPrompt.value = '请帮我修改独立站：'
+  if (!agentPrompt.value.trim()) agentPrompt.value = prompt || '请帮我修改独立站：'
   await nextTick()
   window.dispatchEvent(new Event('ftcs:focus-agent-composer'))
 }
@@ -117,6 +118,11 @@ async function saveOutput() {
 async function buildLocal() {
   if (!site.value || !window.ftcs) return
   await localAction(() => window.ftcs!.buildSite(site.value!.workspaceRoot))
+}
+const publishButton = ref<HTMLButtonElement>()
+function showPublishEntry() {
+  publishButton.value?.scrollIntoView({ block: 'center' })
+  publishButton.value?.focus({ preventScroll: true })
 }
 const siteBusy = ref(false)
 const siteMessage = ref('')
@@ -678,7 +684,7 @@ onUnmounted(() => {
     </div>
   </div>
   <div v-else class="site-page">
-    <header class="page-header"><div><h1>独立站</h1><p>创建、预览并发布属于你的品牌网站</p></div><div class="header-actions"><button class="btn secondary" type="button" @click="refreshAll"><Icon name="refresh-cw" /> 刷新</button><button v-if="release?.target && release?.commitSha" class="btn secondary" type="button" :disabled="publishStarting || publishBusy || agentPublishing" @click="publish(true)">更换发布目标</button><button class="btn primary" type="button" :disabled="publishStarting || publishBusy || agentPublishing" @click="publish()">{{ publishBusy || agentPublishing ? '正在发布…' : publishStarting ? '正在检查…' : '发布网站' }}</button></div></header>
+    <header class="page-header"><div><h1>独立站</h1><p>创建、预览并发布属于你的品牌网站</p></div><div class="header-actions"><button class="btn secondary" type="button" @click="refreshAll"><Icon name="refresh-cw" /> 刷新</button><button v-if="release?.target && release?.commitSha" class="btn secondary" type="button" :disabled="publishStarting || publishBusy || agentPublishing" @click="publish(true)">更换发布目标</button><button ref="publishButton" class="btn primary" type="button" :disabled="publishStarting || publishBusy || agentPublishing" @click="publish()">{{ publishBusy || agentPublishing ? '正在发布…' : publishStarting ? '正在检查…' : '发布网站' }}</button></div></header>
     <div class="connections" aria-label="账号连接">
       <div class="connection"><button v-if="!connected && !authorized" class="btn secondary" type="button" :disabled="busy" @click="connect"><Icon name="plus" /> {{ busy ? '正在连接 GitHub' : '连接 GitHub' }}</button><template v-else><span class="connection-status"><span class="dot" /> GitHub · {{ login }} · {{ connected ? '已连接' : '待完成安装' }}</span><button v-if="installUrl" class="text-button" type="button" @click="openInstall">安装 GitHub App</button><button class="text-button" type="button" @click="disconnect">断开</button></template></div>
       <div class="connection"><button v-if="!cfConnected" class="btn secondary" type="button" :disabled="cfBusy" @click="connectCloudflare"><Icon name="plus" /> {{ cfBusy ? '正在连接 Cloudflare' : '连接 Cloudflare' }}</button><span v-else class="connection-status" :title="cfAccountId"><span class="dot" /> Cloudflare · {{ cfAccountName }} · 已连接</span><button v-if="cfConnected && cfAccounts.length > 1" class="text-button" type="button" @click="cfChoose = !cfChoose">切换账号</button><button v-if="cfAuthorized" class="text-button" type="button" @click="disconnectCloudflare">断开</button></div>
@@ -709,7 +715,7 @@ onUnmounted(() => {
       <div v-if="site" class="site-local">
         <p>{{ site.message }}</p><p class="site-path" :title="site.projectPath">{{ site.projectPath }}</p><p v-if="source && source.workspaceRoot === site.workspaceRoot">{{ source.message }}<span v-if="!source.watching && site.status === 'ready'"> 文件监听不可用，可手动刷新。</span></p>
         <div class="site-actions">
-          <button v-if="site.status === 'ready'" class="btn primary" type="button" @click="editWithAgent">让智能体修改</button>
+          <button v-if="site.status === 'ready'" class="btn primary" type="button" @click="editWithAgent()">让智能体修改</button>
           <button v-if="site.status === 'not_created' || site.status === 'empty'" class="btn primary" type="button" :disabled="siteBusy" @click="changeSite('create')">{{ siteBusy ? '正在创建…' : site.status === 'empty' ? '在此初始化' : '创建站点' }}</button>
           <button v-if="site.status === 'existing'" class="btn primary" type="button" :disabled="siteBusy" @click="changeSite('adopt')">使用此站点</button>
           <button v-if="site.status === 'missing' && !confirmRecreate" class="btn secondary" type="button" :disabled="siteBusy" @click="confirmRecreate = true">重新创建</button>
@@ -732,6 +738,8 @@ onUnmounted(() => {
       <div v-else-if="site?.status === 'ready'" class="site-config"><h3>发布与域名配置</h3><p>首次发布到 GitHub 后，可在这里关联 Cloudflare Pages 并配置自有域名。</p></div>
     </section>
     <p v-if="localError" class="notice" role="alert">{{ localError }}</p>
+    <SiteSearchConsole v-if="site" :key="site.workspaceRoot" :root="site.workspaceRoot" :deployment-id="deployment?.productionCurrent ? deployment.deploymentId : undefined" :publishing="publishStarting || publishBusy || agentPublishing" @publish="showPublishEntry" @edit="editWithAgent" />
+
     <section class="section">
       <div class="section-header"><div><h2>本地预览</h2><p>在发布前查看当前工作区的网站</p></div></div>
       <div v-if="site?.status !== 'ready' || !localRun" class="empty-preview"><Icon name="globe" :size="28" /><strong>还没有可预览的站点</strong><p>请先创建或恢复站点。</p></div>

@@ -1,3 +1,4 @@
+import type { SearchAction, SearchSnapshot } from '../../shared/search-console'
 import type { DailyAppendRef, DailyItemRef, DailyHomeList, DailyDestination, FeedbackChoice } from '../../shared/daily-suggestions'
 import type { BackgroundUpdate, CloseChoice, StartupPreferences } from '../../shared/background-preferences'
 interface CloudflareState { connected: boolean; checkFailed?: boolean; authorized?: boolean; pending?: boolean; accountId?: string; accountName?: string; accounts?: Array<{ id: string; name: string }>; message?: string }
@@ -969,6 +970,9 @@ declare global {
       getSiteSource: (root: string) => Promise<SiteSourceSnapshot>
       onSiteSource: (callback: (snapshot: SiteSourceSnapshot) => void) => () => void
       getSiteRelease: (root: string) => Promise<SiteResult<SiteRelease>>
+      getSearchConsole: (root: string) => Promise<SiteResult<SearchSnapshot>>
+      searchConsoleAction: (root: string, revision: number, action: SearchAction) => Promise<SiteResult<SearchSnapshot>>
+      onSearchConsoleChanged: (callback: (value: { root: string }) => void) => () => void
       listSiteDomains: (root: string) => Promise<SiteResult<SiteDomains>>
       addSiteDomain: (root: string, name: string, kind: 'root' | 'subdomain') => Promise<SiteResult<{ domain: PagesDomain; subdomain: string }>>
       checkSiteDomain: (root: string, name: string) => Promise<SiteResult<PagesDomain>>

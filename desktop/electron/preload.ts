@@ -1,3 +1,4 @@
+import type { SearchAction } from '../shared/search-console'
 import type { BackgroundUpdate, CloseChoice, StartupPreferences } from '../shared/background-preferences'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from './ipc/types'
@@ -145,6 +146,13 @@ const api = {
     return () => ipcRenderer.removeListener(IPC.SITE_SOURCE_EVENT, listener)
   },
   getSiteRelease: (root: string): Promise<{ ok: true; value: ReleaseRecord } | { ok: false; message: string }> => ipcRenderer.invoke(IPC.SITE_RELEASE_GET, root),
+  getSearchConsole: (root: string) => ipcRenderer.invoke(IPC.SEARCH_CONSOLE_GET, root),
+  searchConsoleAction: (root: string, revision: number, action: SearchAction) => ipcRenderer.invoke(IPC.SEARCH_CONSOLE_ACTION, root, revision, action),
+  onSearchConsoleChanged: (callback: (value: { root: string }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: { root: string }) => callback(value)
+    ipcRenderer.on(IPC.SEARCH_CONSOLE_EVENT, listener)
+    return () => ipcRenderer.removeListener(IPC.SEARCH_CONSOLE_EVENT, listener)
+  },
   listSiteDomains: (root: string) => ipcRenderer.invoke(IPC.SITE_DOMAINS_LIST, root),
   addSiteDomain: (root: string, name: string, kind: 'root' | 'subdomain') => ipcRenderer.invoke(IPC.SITE_DOMAINS_ADD, root, name, kind),
   checkSiteDomain: (root: string, name: string) => ipcRenderer.invoke(IPC.SITE_DOMAINS_CHECK, root, name),

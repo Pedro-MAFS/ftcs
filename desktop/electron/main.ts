@@ -12,6 +12,9 @@ import { getGithubState, startGithubAuth, pollGithubAuth, cancelGithubAuth, disc
 import { GithubRepositories } from './github/github-repositories'
 import { adoptSite, createSite, getSiteOutput, getSiteSnapshot } from './site/site-project'
 import { SitePublish, readRelease, type ReleaseRecord } from './site/site-publish'
+import { SearchCredentials } from './search-console/credentials'
+import { SearchConsoleService } from './search-console/service'
+import { productionAddresses } from './search-console/addresses'
 import { SiteDeployment } from './site/site-deployment'
 import { SiteSourceTracker } from './site/site-source-tracker'
 import { SiteAgentActions } from './site/site-agent-actions'
@@ -1139,6 +1142,21 @@ function registerIpcHandlers(): void {
     }
     return { ...ctx.binding, subdomain: ctx.subdomain, domains, pending: pending?.accountId === ctx.binding.accountId && pending.project === ctx.binding.project ? pending : undefined }
   }
+  const searchConsole = new SearchConsoleService(new SearchCredentials(), root =>
+    productionAddresses(root, listDomains), root => {
+      currentSiteWorkspace(root)
+      if (switchingWorkspace || isCleaningUp) throw new Error('工作区正在关闭。')
+    })
+  ipcMain.handle(IPC.SEARCH_CONSOLE_GET, (event, root) => {
+    checkWorkspaceSender(event)
+    return releaseAction(() => searchConsole.snapshot(currentSiteWorkspace(root)))
+  })
+  ipcMain.handle(IPC.SEARCH_CONSOLE_ACTION, async (event, root, revision, action) => {
+    checkWorkspaceSender(event)
+    const workspace = currentSiteWorkspace(root)
+    try { return await releaseAction(() => searchConsole.run(workspace, revision, action)) }
+    finally { broadcastToWindows(IPC.SEARCH_CONSOLE_EVENT, { root: workspace }) }
+  })
   const checkDomain = async (root: unknown, name: unknown) => {
     const ctx = await domainContext(root)
     const domain = await pages.domain(ctx.binding.accountId, ctx.binding.project, String(name)); await ctx.ensure()
