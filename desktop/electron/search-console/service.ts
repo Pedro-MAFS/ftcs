@@ -223,7 +223,7 @@ export class SearchConsoleService {
       return
     }
     const isRefresh = action.kind === 'refresh' || action.kind === 'connect'
-    if (action.kind === 'check' || action.kind === 'prepare' || action.kind === 'verify' || (isRefresh && setup.token && !state.binding)) {
+    if (action.kind === 'check' || action.kind === 'prepare' || (isRefresh && setup.token && !state.binding)) {
       if (!setup.token) throw new Error('请先准备 Google 验证标签。')
       setup.onlineTag = false
       const html = await this.probe(setup.productionUrl, setup.productionUrl, signal)
@@ -233,7 +233,7 @@ export class SearchConsoleService {
       save()
     }
     if (action.kind === 'verify') {
-      if (!setup.onlineTag || setup.mode !== 'new') throw new Error('正式首页尚未包含验证标签，请先发布并检查。')
+      if (!setup.token || setup.mode !== 'new') throw new Error('请先准备 Google 验证标签。')
       let property: SearchProperty | undefined
       try { property = await api.property(setup.property) }
       catch (error) { if (!(error instanceof GoogleApiError && error.denied)) throw error }

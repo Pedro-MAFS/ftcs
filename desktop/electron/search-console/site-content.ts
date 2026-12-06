@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import https from 'node:https'
 import dns from 'node:dns/promises'
-import { BlockList, isIP, type LookupFunction } from 'node:net'
+import type { LookupAddress, LookupOptions } from 'node:dns'
+import { BlockList, isIP } from 'node:net'
 import { gunzipSync } from 'node:zlib'
 import { randomUUID } from 'node:crypto'
 import { JSDOM } from 'jsdom'
@@ -26,15 +27,45 @@ const transitionV6 = new BlockList()
 transitionV6.addSubnet('2002::', 16, 'ipv6')
 transitionV6.addSubnet('2001::', 32, 'ipv6')
 
-// Supply only public DNS answers to the socket, including both families for dual-stack sites.
-const publicLookup: LookupFunction = (host, options, done) => {
-  dns.lookup(host, { ...options, all: true }).then(answers => {
-    const allowed = answers.filter(({ address, family }) => family === 4 ? !privateV4.check(address) :
-      publicV6.check(address, 'ipv6') && !transitionV6.check(address, 'ipv6'))
-    if (!allowed.length) return done(new Error('正式网址未解析到公网地址。'), [])
-    if (options.all) done(null, allowed)
-    else done(null, allowed[0].address, allowed[0].family)
-  }, error => done(error, []))
+function isPublicAnswer({ address, family }: LookupAddress) {
+  return isIP(address) === family && (family === 4 ? !privateV4.check(address) :
+    publicV6.check(address, 'ipv6') && !transitionV6.check(address, 'ipv6'))
+}
+
+async function queryPublicDns(host: string, family: number, signal: AbortSignal): Promise<LookupAddress[]> {
+  const url = new URL('https://dns.google/resolve')
+  url.searchParams.set('name', host)
+  url.searchParams.set('type', family === 4 ? 'A' : 'AAAA')
+  const response = await fetch(url, { signal, redirect: 'error' })
+  if (!response.ok) throw new Error('公共 DNS 暂不可用。')
+  const data = await response.json() as { Status: number; Answer?: { type: number; data: string }[] }
+  if (data.Status === 3) return [] // NXDOMAIN
+  if (data.Status !== 0) throw new Error('公共 DNS 查询失败。')
+  return (data.Answer ?? []).filter(row => row.type === (family === 4 ? 1 : 28))
+    .map(row => ({ family, address: row.data })).filter(isPublicAnswer)
+}
+
+export async function resolvePublicSiteAddresses(host: string, options: LookupOptions, signal: AbortSignal) {
+  try {
+    const local = await dns.lookup(host, { ...options, all: true })
+    const allowed = local.filter(isPublicAnswer)
+    if (allowed.length) return allowed
+  } catch (error) {
+    if (!['ENOTFOUND', 'EAI_AGAIN', 'ENODATA'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+  }
+  // Proxy DNS can return a synthetic local address even for a published site.
+  // Resolve only the hostname independently and pin the HTTPS socket to a checked public answer.
+  signal.throwIfAborted()
+  const family = options.family
+  const families = family === 4 || family === 'IPv4' ? [4] : family === 6 || family === 'IPv6' ? [6] : [4, 6]
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+  const results = await Promise.allSettled(families.map(f => queryPublicDns(host, f, timeout)))
+  signal.throwIfAborted()
+  const answers = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
+  if (answers.length) return answers
+  if (results.some(result => result.status === 'rejected'))
+    throw new Error('本地 DNS 未返回公网地址，公共 DNS 查询也未成功，请检查网络后重试。')
+  throw new Error('正式网址未解析到公网地址，请检查域名的 DNS 记录。')
 }
 
 export async function readPublicSite(raw: string, origin: string, signal: AbortSignal, limit = 4 * 1024 * 1024): Promise<string> {
@@ -42,7 +73,12 @@ export async function readPublicSite(raw: string, origin: string, signal: AbortS
   let url = siteUrl(raw, origin)
   for (let redirects = 0; redirects <= 3; redirects++) {
     const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
-      const request = https.get(url, { lookup: publicLookup, agent: false, signal: deadline }, resolve)
+      const request = https.get(url, { agent: false, signal: deadline, lookup(host, options, done) {
+        resolvePublicSiteAddresses(host, options, deadline).then(answers => {
+          if (options.all) done(null, answers)
+          else done(null, answers[0].address, answers[0].family)
+        }, error => done(error, []))
+      } }, resolve)
       request.on('error', reject)
     })
     if ([301, 302, 303, 307, 308].includes(response.statusCode ?? 0) && response.headers.location) {

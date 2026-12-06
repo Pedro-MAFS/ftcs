@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import dns from 'node:dns/promises'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { coversProduction, type SearchAction, type SearchProperty } from '../../shared/search-console'
 import { GoogleApiError, SearchGoogleApi } from './google'
 import { SearchConsoleService } from './service'
-import { checkSitemap, containsTag, mapsFromRobots, prepareHome, siteUrl } from './site-content'
+import { checkSitemap, containsTag, mapsFromRobots, prepareHome, resolvePublicSiteAddresses, siteUrl } from './site-content'
 import { productionAddresses } from './addresses'
 
 const site = 'https://shop.example.com/'
@@ -15,6 +16,39 @@ const tag = '<meta name="google-site-verification" content="' + token + '">'
 const original = '<html><head><meta name="google-site-verification" content="another"></head><body>首页</body></html>'
 const xml = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>' + site + '</loc></url></urlset>'
 
+test('线上检查优先采用本机返回的公网地址，仅在必要时按地址族查询公共 DNS', async t => {
+  const addresses = [{ family: 4, address: '172.19.0.64' }, { family: 4, address: '172.66.44.86' }]
+  t.mock.method(dns, 'lookup', async () => addresses)
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    assert.equal(url.origin, 'https://dns.google')
+    assert.equal(url.searchParams.get('name'), 'shop.example.com')
+    calls.push(url.searchParams.get('type')!)
+    return Response.json({ Status: 0, Answer: [
+      { type: 5, data: 'edge.example.com.' }, { type: 1, data: '127.0.0.1' }, { type: 1, data: '172.66.47.170' },
+    ] })
+  })
+  const lookup = () => resolvePublicSiteAddresses('shop.example.com', { family: 4 }, new AbortController().signal)
+  assert.deepEqual(await lookup(), [addresses[1]])
+  assert.deepEqual(calls, [])
+  addresses.pop()
+  assert.deepEqual(await lookup(), [{ family: 4, address: '172.66.47.170' }])
+  assert.deepEqual(calls, ['A'])
+})
+
+test('公共 DNS 同样过滤非公网地址，双栈中的一个查询失败时可用另一个', async t => {
+  t.mock.method(dns, 'lookup', async () => [{ family: 4, address: '198.18.0.1' }])
+  let address = 'fd00::1'
+  t.mock.method(globalThis, 'fetch', async (url: URL) => url.searchParams.get('type') === 'AAAA'
+    ? Response.json({ Status: 0, Answer: [{ type: 28, data: address }] })
+    : new Response(null, { status: 503 }))
+  const signal = new AbortController().signal
+  await assert.rejects(resolvePublicSiteAddresses('shop.example.com', { family: 6 }, signal), /未解析到公网地址/)
+  await assert.rejects(resolvePublicSiteAddresses('shop.example.com', { family: 4 }, signal), /查询也未成功/)
+  address = '2606:4700:3034::ac42:2c56'
+  assert.deepEqual(await resolvePublicSiteAddresses('shop.example.com', {}, signal), [{ family: 6, address }])
+})
+
 function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-search-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -22,7 +56,7 @@ function fixture(t: TestContext) {
   const home = path.join(root, 'website/index.html')
   fs.writeFileSync(home, original)
   const env = { sub: 'google-1', html: original, xml, addresses: [site], currentRoot: root, loseMapReply: false,
-    failAdd: false, waitTag: async () => {}, verifyCount: 0, mapCount: 0, apiCount: 0 }
+    failAdd: false, localDnsError: false, waitTag: async () => {}, verifyCount: 0, mapCount: 0, apiCount: 0 }
   const properties = new Map<string, string>()
   const maps = new Set<string>()
   const api = {
@@ -32,7 +66,10 @@ function fixture(t: TestContext) {
       return { siteUrl, permissionLevel: properties.get(siteUrl)! }
     },
     tag: async () => { await env.waitTag(); return tag },
-    verify: async () => { env.verifyCount++ },
+    verify: async () => {
+      env.verifyCount++
+      if (!containsTag(env.html, token)) throw new Error('Google 未找到验证标签')
+    },
     add: async (siteUrl: string) => { if (env.failAdd) throw new Error('添加未确认'); properties.set(siteUrl, 'siteOwner') },
     maps: async () => [...maps].map(path => ({ path, lastSubmitted: '2026-12-06T00:00:00Z' })),
     submit: async (_site: string, url: string) => { env.mapCount++; maps.add(url); if (env.loseMapReply) throw new Error('提交结果未知') },
@@ -44,7 +81,10 @@ function fixture(t: TestContext) {
   function start() {
     return new SearchConsoleService(credentials, async () => ({ addresses: env.addresses }),
       r => { if (env.currentRoot !== r) throw new Error('工作区已切换') },
-      async url => url === site ? env.html : url.endsWith('robots.txt') ? 'Sitemap: ' + site + 'store-map.xml' : env.xml)
+      async url => {
+        if (env.localDnsError) throw new Error('正式网址未解析到公网地址。')
+        return url === site ? env.html : url.endsWith('robots.txt') ? 'Sitemap: ' + site + 'store-map.xml' : env.xml
+      })
   }
   let service = start()
   return { root, home, env, api, properties, maps, credentials,
@@ -83,8 +123,10 @@ test('新增流程跨重启恢复；核对线上标签、验证和添加分开�
   assert.equal((await prepare()).setup?.localTag, 'ready')
   assert.equal(fs.readFileSync(f.home, 'utf8').split(token).length, 2)
   assert.match(fs.readFileSync(f.home, 'utf8'), /content="another"/)
-  assert.equal((await f.run({ kind: 'verify' })).binding, undefined)
-  assert.equal(f.env.verifyCount, 0)
+  const rejected = await f.run({ kind: 'verify' })
+  assert.equal(rejected.binding, undefined)
+  assert.equal(rejected.error, 'Google 未找到验证标签')
+  assert.equal(f.env.verifyCount, 1)
   f.restart()
   f.env.html = fs.readFileSync(f.home, 'utf8')
   assert.equal((await f.run({ kind: 'refresh' })).setup?.onlineTag, true)
@@ -93,7 +135,7 @@ test('新增流程跨重启恢复；核对线上标签、验证和添加分开�
   f.restart()
   f.env.failAdd = false
   assert.ok((await f.run({ kind: 'verify' })).binding)
-  assert.equal(f.env.verifyCount, 1)
+  assert.equal(f.env.verifyCount, 2)
   const submit = () => f.run({ kind: 'submit', url: site + 'map.xml' })
   f.env.xml = '<html><body>fallback</body></html>'
   assert.match((await submit()).error!, /地图|sitemap/)
@@ -105,6 +147,19 @@ test('新增流程跨重启恢复；核对线上标签、验证和添加分开�
   f.restart()
   assert.ok((await submit()).setup?.submittedAt)
   assert.equal(f.env.mapCount, 1)
+})
+
+test('本机无法检查标签时，Google 仍能验证并绑定已发布的站点', async t => {
+  const f = fixture(t)
+  await f.run({ kind: 'connect' })
+  await f.run({ kind: 'prepare', productionUrl: site })
+  f.env.html = fs.readFileSync(f.home, 'utf8')
+  f.env.localDnsError = true
+  assert.match((await f.run({ kind: 'check' })).error!, /未解析到公网地址/)
+  const result = await f.run({ kind: 'verify' })
+  assert.equal(result.binding?.siteUrl, site)
+  assert.equal(result.error, undefined)
+  assert.equal(f.env.verifyCount, 1)
 })
 
 test('切换工作区时迟到的 Google 结果不会修改首页，重复运行和旧修订会拒绝', async t => {

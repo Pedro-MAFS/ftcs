@@ -69,7 +69,8 @@ async function act(action: SearchAction) {
     if (!alive) return
     if (action.kind === 'disconnect') { expanded.value = true; choice.value = ''; map.value = '' }
     if (result.value.error && !bound.value) expanded.value = true
-    if (action.kind !== 'maps' && action.kind !== 'cancel') selected.value = current.value
+    if (action.kind === 'verify' && !bound.value && authed.value && validSite.value) selected.value = 4
+    else if (action.kind !== 'maps' && action.kind !== 'cancel') selected.value = current.value
   } catch (err) { if (alive) error.value = err instanceof Error ? err.message : '操作失败，请重试。' }
   finally { if (alive && action.kind !== 'cancel') request.value = '' }
 }
@@ -147,12 +148,13 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
               @click="emit('addTag', state.setup.productionUrl, verificationTag)">去添加</button>
             <button class="secondary" :disabled="publishing || !!busy" @click="emit('publish')">去发布</button>
             <button class="secondary" :disabled="!state.setup.token || !!busy" @click="act({ kind: 'check' })">检查线上标签</button>
+            <button v-if="state.setup.token && !state.setup.onlineTag && !bound" class="secondary" :disabled="!!busy" @click="act({ kind: 'verify' })">验证并绑定</button>
           </template>
         </template>
         <template v-else-if="selected === 4">
           <p v-if="bound">已绑定 · {{ state.binding?.siteUrl }}</p>
-          <template v-else><p>{{ state.setup.verifiedAt ? 'Google 已确认所有权，可以继续绑定资源。' : state.setup.onlineTag ? '线上标签已就绪，可以请 Google 确认所有权。' : '请先完成正式首页的验证标签发布和检查。' }}</p>
-            <button class="primary" :disabled="!!busy || !state.setup.onlineTag" @click="act({ kind: 'verify' })">验证并绑定</button>
+          <template v-else><p>{{ state.setup.verifiedAt ? 'Google 已确认所有权，可以继续绑定资源。' : state.setup.token ? '标签发布后，点击下方按钮，由 Google 访问正式首页并确认所有权。' : '请先准备 Google 验证标签。' }}</p>
+            <button class="primary" :disabled="!!busy || !state.setup.token || state.setup.mode !== 'new'" @click="act({ kind: 'verify' })">验证并绑定</button>
           </template>
         </template>
         <template v-else-if="bound">
