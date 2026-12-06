@@ -6,7 +6,7 @@ export class GoogleApiError extends Error {
 }
 
 const sites = 'https://www.googleapis.com/webmasters/v3/sites'
-const verification = 'https://www.googleapis.com/siteVerification/v1/webResource'
+const verification = 'https://www.googleapis.com/siteVerification/v1'
 
 export class SearchGoogleApi {
   constructor(private readonly access: string, private readonly signal: AbortSignal) {}
@@ -39,7 +39,7 @@ export class SearchGoogleApi {
       { site: { type: 'SITE', identifier }, verificationMethod: 'META' })).token
   }
   verify(identifier: string) {
-    return this.request(verification + '?verificationMethod=META', 'POST', { site: { type: 'SITE', identifier } })
+    return this.request(verification + '/webResource?verificationMethod=META', 'POST', { site: { type: 'SITE', identifier } })
   }
   private mapsUrl(site: string) { return sites + '/' + encodeURIComponent(site) + '/sitemaps' }
   async maps(site: string) {
