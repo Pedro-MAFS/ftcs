@@ -2,8 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { coversProduction, readableProperty, type SearchAction, type SearchSnapshot } from '../../../shared/search-console'
 
-const props = defineProps<{ root: string; deploymentId?: string; publishing: boolean }>()
-const emit = defineEmits<{ publish: []; edit: [prompt: string] }>()
+const props = defineProps<{ root: string; deploymentId?: string; publishing: boolean; agentBusy: boolean }>()
+const emit = defineEmits<{ publish: []; edit: [prompt: string]; addTag: [url: string, tag: string] }>()
 const state = ref<SearchSnapshot>()
 const selected = ref(1)
 const expanded = ref(true)
@@ -17,6 +17,10 @@ let removeChange: (() => void) | undefined
 let removeDomains: (() => void) | undefined
 const names = ['授权 Google', '选择或新增站点', '发布验证标签', '验证并绑定', '提交 sitemap']
 const busy = computed(() => request.value || state.value?.busy)
+const verificationTag = computed(() => {
+  const token = state.value?.setup?.token
+  return token ? '<meta name="google-site-verification" content="' + token + '" />' : ''
+})
 const authed = computed(() => !!state.value?.account && !state.value.reauth)
 const validSite = computed(() => !!state.value?.setup && state.value.addresses.includes(state.value.setup.productionUrl))
 const bound = computed(() => !!state.value?.binding && validSite.value && authed.value)
@@ -135,9 +139,12 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
           <p v-if="state.setup.mode === 'existing'">此资源使用 Google 已有的验证结果。</p>
           <template v-else>
             <p>{{ state.setup.productionUrl }} · {{ state.setup.onlineTag ? '已在正式首页找到验证标签。' : state.setup.localTag === 'ready' ? '验证标签已写入本地首页。发布后在此检查线上版本。' : '将以下标签加入正式首页的 head，再发布站点。' }}</p>
-            <code v-if="state.setup.token">&lt;meta name="google-site-verification" content="{{ state.setup.token }}" /&gt;</code>
+            <code v-if="verificationTag">{{ verificationTag }}</code>
             <button v-if="!state.setup.localTag" class="primary" :disabled="!!busy" @click="act({ kind: 'prepare', productionUrl: state.setup.productionUrl })">准备验证标签</button>
-            <button v-if="state.setup.localTag === 'manual'" class="secondary" @click="emit('edit', '请将 Google 所有权验证标签加入正式首页的 head，并保留其他验证标签。meta 的 name 为 google-site-verification，content 为 ' + state.setup.token)">去修改站点</button>
+            <button v-if="verificationTag && !state.setup.onlineTag" type="button" class="secondary"
+              :disabled="!!busy || agentBusy || publishing"
+              :title="agentBusy ? '请先完成当前对话或任务' : '发送给智能体，检查并添加此验证标签'"
+              @click="emit('addTag', state.setup.productionUrl, verificationTag)">去添加</button>
             <button class="secondary" :disabled="publishing || !!busy" @click="emit('publish')">去发布</button>
             <button class="secondary" :disabled="!state.setup.token || !!busy" @click="act({ kind: 'check' })">检查线上标签</button>
           </template>

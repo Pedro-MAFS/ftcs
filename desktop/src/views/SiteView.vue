@@ -7,6 +7,8 @@ import { pendingRelease } from '../components/workflow/daily-navigation'
 import { showToast } from '../composables/useToast'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceLayout } from '../composables/useWorkspaceLayout'
+import { executionHistoryView } from '../composables/useExecutionHistory'
+import { RUNTIME_NOT_READY } from '../config/user-facing'
 import { readSitePage } from './site-page-state'
 import { runSiteRelease } from './site-release-flow'
 defineOptions({ name: 'SiteView' })
@@ -20,14 +22,37 @@ let pageGeneration = 0
 let pageActive = false
 let connectionRevision = 0
 const site = ref<SiteState | null>(null)
-const { agentPrompt } = useWorkspace()
+const { agentPrompt, dialogueBusy, generating, pendingPermission, awaitingUserReply } = useWorkspace()
+const agentBusy = computed(() => dialogueBusy.value || generating.value || !!pendingPermission.value || !!awaitingUserReply.value)
 const { fill, agentCollapsed, toggleAgentCollapsed, exitFill } = useWorkspaceLayout()
-async function editWithAgent(prompt?: string) {
+function showAgentPanel() {
   if (fill.value === 'main') exitFill()
   if (agentCollapsed.value && fill.value === 'none') toggleAgentCollapsed()
+  executionHistoryView.value = null
+}
+async function editWithAgent(prompt?: string) {
+  showAgentPanel()
   if (!agentPrompt.value.trim()) agentPrompt.value = prompt || '请帮我修改独立站：'
   await nextTick()
   window.dispatchEvent(new Event('ftcs:focus-agent-composer'))
+}
+async function addVerificationTag(url: string, tag: string) {
+  if (agentBusy.value) return
+  const send = window.ftcs?.sendAgentMessage
+  if (!send) { showToast(RUNTIME_NOT_READY, { tone: 'error' }); return }
+  const prompt = [
+    '请检查当前工作区 website/ 中的独立站，并为正式首页 ' + url + ' 添加 Google Search Console 所有权验证标签：',
+    tag,
+    '确保构建后的首页 HTML 的 <head> 中包含这个完整标签。已有相同标签时直接告诉我；缺少时补上，并保留其他验证标签。本次只处理本地站点，发布由我确认。',
+  ].join('\n')
+  dialogueBusy.value = true
+  try {
+    showAgentPanel()
+    const result = await send(prompt)
+    if (!result.ok || !result.accepted) showToast(result.message || '验证标签请求未发送，请重试。', { tone: 'error' })
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : RUNTIME_NOT_READY, { tone: 'error' })
+  } finally { dialogueBusy.value = false }
 }
 const source = ref<SiteSourceState | null>(null)
 const localRun = ref<SiteRuntimeState | null>(null)
@@ -738,7 +763,7 @@ onUnmounted(() => {
       <div v-else-if="site?.status === 'ready'" class="site-config"><h3>发布与域名配置</h3><p>首次发布到 GitHub 后，可在这里关联 Cloudflare Pages 并配置自有域名。</p></div>
     </section>
     <p v-if="localError" class="notice" role="alert">{{ localError }}</p>
-    <SiteSearchConsole v-if="site" :key="site.workspaceRoot" :root="site.workspaceRoot" :deployment-id="deployment?.productionCurrent ? deployment.deploymentId : undefined" :publishing="publishStarting || publishBusy || agentPublishing" @publish="showPublishEntry" @edit="editWithAgent" />
+    <SiteSearchConsole v-if="site" :key="site.workspaceRoot" :root="site.workspaceRoot" :deployment-id="deployment?.productionCurrent ? deployment.deploymentId : undefined" :publishing="publishStarting || publishBusy || agentPublishing" :agent-busy="agentBusy" @publish="showPublishEntry" @edit="editWithAgent" @add-tag="addVerificationTag" />
 
     <section class="section">
       <div class="section-header"><div><h2>本地预览</h2><p>在发布前查看当前工作区的网站</p></div></div>
