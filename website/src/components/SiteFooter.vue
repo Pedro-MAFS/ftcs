@@ -16,7 +16,7 @@ const year = new Date().getFullYear()
         <span class="site-footer__sep" aria-hidden="true">·</span>
         <RouterLink to="/cases/product-to-outreach">使用案例</RouterLink>
         <span class="site-footer__sep" aria-hidden="true">·</span>
-        <a :href="withBase('deck/')" target="_blank" rel="noopener noreferrer">产品演示 PPT</a>
+        <a :href="withBase('deck/index.html')" target="_blank" rel="noopener noreferrer">产品演示 PPT</a>
         <span class="site-footer__sep" aria-hidden="true">·</span>
         <RouterLink to="/docs/faq">常见问题</RouterLink>
         <span class="site-footer__sep" aria-hidden="true">·</span>
