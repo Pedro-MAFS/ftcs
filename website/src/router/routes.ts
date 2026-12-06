@@ -14,6 +14,19 @@ export const routes: RouteRecordRaw[] = [
   { path: '/docs/:slug', name: 'doc', component: DocView, props: true },
   { path: '/download', name: 'download', component: DownloadView },
   { path: '/changelog', name: 'changelog', component: ChangelogView },
+  {
+    // 若生产 Nginx 未配置 $uri/ 目录索引而将 /deck 或 /deck/ 回退至 SPA 根壳，则自动跳往静态 PPT 入口
+    path: '/deck',
+    name: 'deck-redirect',
+    component: { render: () => null },
+    beforeEnter() {
+      if (typeof window !== 'undefined') {
+        const hash = window.location.hash || ''
+        window.location.replace(`/deck/index.html${hash}`)
+      }
+      return false
+    },
+  },
 ]
 
 /** SSG 预渲染路径（含动态文档页） */
