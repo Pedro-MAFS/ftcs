@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { siteConfig, seoCopy, type DownloadMirror } from '../config/site'
+import { withBase } from '../lib/base'
 import { usePageSeo } from '../composables/usePageSeo'
 
 const visibleDownloads = computed(() =>
@@ -29,88 +30,127 @@ function hasAnyMirror(mirrors: DownloadMirror[]): boolean {
       <div class="container">
         <h1>下载外贸获客桌面智能体</h1>
         <p>
-          FTCS 是跑在本机的外贸获客系统。下载 Windows 安装包，即可用 AI
-          完成产品画像、线索探索和开发信起草。连接邮箱后可直接收发邮件，也可以在工作区创建和维护独立站。
+          FTCS 是跑在本机的 Windows 外贸获客系统。下载安装包即可体验产品画像、多渠道找客、开发信审核、微信式工作区邮箱、「今日工作」建议与一句话建独立站。
         </p>
         <p>
-          <RouterLink to="/">了解外贸获客智能体</RouterLink>
+          <RouterLink to="/">← 返回了解外贸获客智能体</RouterLink>
         </p>
       </div>
     </header>
 
-    <div class="container">
-      <div class="download-meta">
-        <span>当前版本 {{ siteConfig.version }}</span>
-        <span>平台：Windows x64</span>
-        <RouterLink to="/changelog">发布日志</RouterLink>
+    <div class="container download-layout">
+      <div class="download-main">
+        <div class="download-meta">
+          <span>当前版本 v{{ siteConfig.version }}</span>
+          <span>平台：Windows 10 / 11（64位）</span>
+          <RouterLink to="/changelog">发布日志</RouterLink>
+        </div>
+
+        <p v-if="siteConfig.downloadTip" class="download-tip">
+          {{ siteConfig.downloadTip }}
+        </p>
+
+        <div class="download-list">
+          <article
+            v-for="item in visibleDownloads"
+            :key="item.id"
+            class="download-card"
+          >
+            <div class="download-card__info">
+              <h2>{{ item.label }}</h2>
+              <p>
+                {{ item.filename }}
+                <template v-if="item.note"> · {{ item.note }}</template>
+              </p>
+              <p v-if="!hasAnyMirror(item.mirrors)" class="download-hint">
+                下载链接稍后公布。需要安装包请联系
+                <a v-if="siteConfig.email" :href="`mailto:${siteConfig.email}`">{{
+                  siteConfig.email
+                }}</a>
+                <template v-else>官方客服</template>
+                。
+              </p>
+            </div>
+            <div class="download-card__actions">
+              <template v-for="mirror in item.mirrors" :key="mirror.id">
+                <a
+                  v-if="isReady(mirror.url)"
+                  class="btn"
+                  :class="mirror.primary ? 'btn-primary' : 'btn-secondary'"
+                  :href="mirror.url"
+                  :download="item.filename"
+                  rel="noopener noreferrer"
+                >
+                  <span>{{ mirror.label }}</span>
+                  <span v-if="mirror.badge" class="download-badge">{{
+                    mirror.badge
+                  }}</span>
+                </a>
+                <button
+                  v-else
+                  type="button"
+                  class="btn"
+                  :class="mirror.primary ? 'btn-primary' : 'btn-secondary'"
+                  disabled
+                >
+                  <span>{{ mirror.label }}</span>
+                  <span v-if="mirror.badge" class="download-badge">{{
+                    mirror.badge
+                  }}</span>
+                </button>
+              </template>
+            </div>
+          </article>
+        </div>
+
+        <section class="download-steps" aria-label="安装后三步跑通">
+          <h3>下载后 3 步跑出第一批精准买家</h3>
+          <div class="download-steps__grid">
+            <article>
+              <span>01</span>
+              <h4>一键安装与准备环境</h4>
+              <p>运行安装包后，按应用内引导一键完成本机运行环境准备，所有业务资料留在本机硬盘。</p>
+            </article>
+            <article>
+              <span>02</span>
+              <h4>选择通道模式</h4>
+              <p>推荐<strong>官方通道</strong>（内置大模型、搜索、地图与 Hunter，零配置按量付费）；也可切换 <strong>BYOK 免费自配</strong>。</p>
+            </article>
+            <article>
+              <span>03</span>
+              <h4>导入官网 / 说明书开跑</h4>
+              <p>生成可编辑产品画像，自动探索并输出 A/B/C 分级线索与定制开发信草稿。</p>
+            </article>
+          </div>
+        </section>
+
+        <p class="muted download-prereq">
+          相关文档：
+          <RouterLink to="/docs/getting-started">快速开始</RouterLink> ·
+          <RouterLink to="/docs/install">安装说明</RouterLink> ·
+          <RouterLink to="/cases/product-to-outreach">完整操作案例</RouterLink> ·
+          <RouterLink :to="{ path: '/', hash: '#pricing' }">收费与私有化说明</RouterLink>
+        </p>
       </div>
 
-      <p v-if="siteConfig.downloadTip" class="download-tip">
-        {{ siteConfig.downloadTip }}
-      </p>
-
-      <div class="download-list">
-        <article
-          v-for="item in visibleDownloads"
-          :key="item.id"
-          class="download-card"
-        >
-          <div class="download-card__info">
-            <h2>{{ item.label }}</h2>
-            <p>
-              {{ item.filename }}
-              <template v-if="item.note"> · {{ item.note }}</template>
-            </p>
-            <p v-if="!hasAnyMirror(item.mirrors)" class="download-hint">
-              下载链接稍后公布。需要安装包请联系
-              <a v-if="siteConfig.email" :href="`mailto:${siteConfig.email}`">{{
-                siteConfig.email
-              }}</a>
-              <template v-else>官方客服</template>
-              。
-            </p>
+      <aside class="download-aside">
+        <div class="download-qr-card">
+          <span class="download-qr-badge">安装答疑 · 体验额度</span>
+          <h3>下载或上手遇到问题？</h3>
+          <p>扫码添加开发者微信，领取官方通道体验额度，或咨询外贸工厂私有化部署方案。</p>
+          <div class="download-qr-img">
+            <img
+              :src="withBase(siteConfig.wechatQr)"
+              alt="FTCS 开发者微信二维码"
+              width="888"
+              height="1131"
+            />
           </div>
-          <div class="download-card__actions">
-            <template v-for="mirror in item.mirrors" :key="mirror.id">
-              <a
-                v-if="isReady(mirror.url)"
-                class="btn"
-                :class="mirror.primary ? 'btn-primary' : 'btn-secondary'"
-                :href="mirror.url"
-                :download="item.filename"
-                rel="noopener noreferrer"
-              >
-                <span>{{ mirror.label }}</span>
-                <span v-if="mirror.badge" class="download-badge">{{
-                  mirror.badge
-                }}</span>
-              </a>
-              <button
-                v-else
-                type="button"
-                class="btn"
-                :class="mirror.primary ? 'btn-primary' : 'btn-secondary'"
-                disabled
-              >
-                <span>{{ mirror.label }}</span>
-                <span v-if="mirror.badge" class="download-badge">{{
-                  mirror.badge
-                }}</span>
-              </button>
-            </template>
-          </div>
-        </article>
-      </div>
-
-      <p class="muted download-prereq">
-        适用于 <strong>Windows 10 / 11（64位）</strong>。安装后按首次引导
-        <strong>一键准备运行环境</strong>，再开通官方通道或配置自定义服务。
-        官方通道的模型与搜索按账户用量计费，价格与余额可在应用内查看。
-        地图发现需单独开通相关能力，联系人补全属于可选服务。
-        <RouterLink to="/docs/getting-started">查看快速开始</RouterLink> ·
-        <RouterLink to="/docs/install">安装说明</RouterLink> ·
-        <RouterLink to="/cases/product-to-outreach">先看完整操作案例</RouterLink>
-      </p>
+          <p v-if="siteConfig.phone" class="download-qr-phone">
+            手机 / 微信：<strong>{{ siteConfig.phone }}</strong>
+          </p>
+        </div>
+      </aside>
     </div>
   </div>
 </template>

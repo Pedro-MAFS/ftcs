@@ -1037,3 +1037,310 @@ img {
 .changelog__foot {
   padding-top: 0.5rem;
 }
+
+/* ==========================================================================
+   Brand logo, footer WeChat link, global floating WeChat modal, download layout
+   ========================================================================== */
+
+.brand__logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #fff;
+  padding: 2px;
+}
+
+.brand__sub {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 500;
+  padding-left: 8px;
+  border-left: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.footer-wechat-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.footer-wechat-btn:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+/* Floating WeChat consult button & modal */
+.wechat-fab {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 15px 9px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(74, 159, 216, 0.4);
+  background: #0f172a;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.wechat-fab:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.34);
+}
+
+.wechat-fab__icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #fff;
+  padding: 2px;
+  object-fit: contain;
+}
+
+.wechat-fab__text {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  line-height: 1.25;
+}
+
+.wechat-fab__text strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.wechat-fab__text small {
+  font-size: 11px;
+  color: #93c5fd;
+}
+
+.wechat-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(6, 12, 24, 0.78);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.wechat-modal__card {
+  position: relative;
+  width: min(380px, 100%);
+  background: #fff;
+  color: #0f172a;
+  border-radius: 16px;
+  padding: 28px 24px 22px;
+  text-align: center;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.42);
+}
+
+.wechat-modal__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wechat-modal__close:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.wechat-modal__mascot {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 10px;
+  border-radius: 14px;
+  object-fit: contain;
+}
+
+.wechat-modal__card h3 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  color: #0f172a;
+}
+
+.wechat-modal__sub {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #64748b;
+}
+
+.wechat-modal__qr {
+  width: 224px;
+  margin: 0 auto 14px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.wechat-modal__qr img {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.wechat-modal__phone {
+  margin: 0;
+  font-size: 13px;
+  color: #475569;
+}
+
+/* Download page 2-column layout + 3 onboarding steps + QR aside */
+.download-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 0.72fr);
+  gap: 32px;
+  align-items: start;
+  padding-bottom: 64px;
+}
+
+.download-steps {
+  margin-top: 28px;
+  padding: 24px;
+  border-radius: 10px;
+  background: #f5f7fa;
+  border: 1px solid #e2e8f0;
+}
+
+.download-steps h3 {
+  margin: 0 0 16px;
+  font-size: 18px;
+  color: #0f172a;
+}
+
+.download-steps__grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+.download-steps__grid article {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.download-steps__grid span {
+  display: inline-block;
+  font-family: var(--font-data);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.download-steps__grid h4 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: #0f172a;
+}
+
+.download-steps__grid p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #637080;
+}
+
+.download-qr-card {
+  padding: 22px 20px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #dbe1e8;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+  text-align: center;
+}
+
+.download-qr-badge {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #237bb9;
+  background: #eaf4fc;
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+
+.download-qr-card h3 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  color: #0f172a;
+}
+
+.download-qr-card > p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #637080;
+}
+
+.download-qr-img {
+  width: 210px;
+  margin: 0 auto 12px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.download-qr-img img {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.download-qr-phone {
+  margin: 0 !important;
+  font-size: 13px;
+  color: #334155 !important;
+}
+
+@media (max-width: 900px) {
+  .download-layout {
+    grid-template-columns: 1fr;
+  }
+  .download-steps__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .brand__sub {
+    display: none;
+  }
+  .wechat-fab {
+    right: 14px;
+    bottom: 14px;
+    padding: 8px 12px 8px 8px;
+  }
+}

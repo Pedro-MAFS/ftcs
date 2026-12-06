@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SiteHeader from './components/SiteHeader.vue'
 import SiteFooter from './components/SiteFooter.vue'
+import WechatFloat from './components/WechatFloat.vue'
 import { useSiteJsonLd } from './composables/useJsonLd'
 
 useSiteJsonLd()
@@ -13,5 +14,6 @@ useSiteJsonLd()
       <RouterView />
     </main>
     <SiteFooter />
+    <WechatFloat />
   </div>
 </template>
