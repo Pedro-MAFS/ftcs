@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>FTCS 外贸获客智能体 · 产品介绍与演示</title>
+  <link rel="stylesheet" href="/deck/styles.css" />
+</head>
+<body>
+  <div id="app" class="deck-shell">
+    <!-- 顶部细进度条 -->
+    <div class="progress-track" aria-hidden="true">
+      <div id="progressBar" class="progress-fill"></div>
+    </div>
+
+    <!-- 16:9 舞台视口 -->
+    <main id="stageViewport" class="stage-viewport">
+      <div id="stageCanvas" class="stage-canvas">
+
+        <!-- =========================================================
+             Slide 01 · 封面（深色权威主视觉）
+        ========================================================= -->
+        <section class="slide slide--dark slide--cover is-active" data-title="封面：把产品说明书变成精准海外买家" data-note="开场 30 秒定调：今天不讲虚的 AI 概念，直接分享一个已经跑在外贸人自己电脑上的工具——你把产品资料交给它，它帮你找精准海外买家、做好背调、写好开发信草稿，你来拍板发送。">
+          <div class="cover-bg-grid" aria-hidden="true"></div>
+          <div class="cover-glow cover-glow--blue" aria-hidden="true"></div>
+          <div class="cover-glow cover-glow--amber" aria-hidden="true"></div>
+
+          <div class="cover-layout">
+            <div class="cover-left">
+              <div class="brand-pill">
+                <span class="brand-dot"></span>
+                <span>FTCS 外贸获客智能体 · v0.6.6</span>
+              </div>
+
+              <h1 class="cover-title">
+                把你的产品资料，<br />
+                变成<span class="text-amber">精准海外买家</span><br />
+                与可发送的开发信
+              </h1>
+
+              <p class="cover-subtitle">
+                跑在自己电脑上的 <strong>24 小时外贸助理</strong>——<br />
+                帮业务员省掉 80% 搜客与背调苦力，帮老板把客户资产留在公司本地。
+              </p>
+
+              <div class="cover-tags">
+                <span class="pill-dark">面向外贸业务员</span>
+                <span class="pill-dark">面向外贸公司老板</span>
+                <span class="pill-dark">数据留在本地电脑</span>
+                <span class="pill-dark">Windows 开箱即用</span>
+              </div>
+            </div>
+
+            <div class="cover-right">
+              <div class="mascot-card">
+                <img src="/icon.png" alt="FTCS 吉祥物贸贸" class="mascot-img" />
+                <div class="mascot-badge">
+                  <span class="mascot-name">贸贸 · 你的外贸 AI 助理</span>
+                  <span class="mascot-status">● 后台自动找客 · 早上交待办清单</span>
+                </div>
+              </div>
+              <div class="cover-mini-stats">
+                <div class="mini-stat">
+                  <strong>全网 + 地图 + 社媒</strong>
+                  <span>多渠道自动找买家</span>
+                </div>
+                <div class="mini-stat">
+                  <strong>先草稿 · 后审核</strong>
+                  <span>保住邮箱与域名信誉</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <footer class="slide-footer slide-footer--dark">
+            <span>ftcs.ai-utills.com</span>
+            <span>按 ← / → 翻页 · F 全屏 · G 总览 · N 演讲备注</span>
+          </footer>
+        </section>
+
+        <!-- =========================================================
+             Slide 02 · 行业痛点（老板 vs 业务员双视角）
+        ========================================================= -->
+        <section class="slide slide--light" data-title="行业痛点：老板和业务员的两本难念的经" data-note="这一页先拉满共鸣：如果对方是老板重点聊左边，如果是业务员重点聊右边；两类人都在时两边对照着讲。最后用底部那句定调句打消对 AI 的顾虑——不是替代人，是给每个人配助理。">
+          <header class="slide-header">
+            <span class="eyebrow">01 · 为什么今天的外贸开发越来越难？</span>
+            <h2>同在一张桌子上，老板和业务员各有各的痛</h2>
+          </header>
+
+          <div class="grid-2 pain-grid">
+            <article class="card card--boss">
+              <div class="card-head">
+                <span class="role-badge role-badge--navy">外贸老板的焦虑</span>
+                <span class="card-sub">钱花了不少，资产没留住</span>
+              </div>
+              <ul class="bullet-list">
+                <li>
+                  <strong>平台越来越卷、展会成本越来越高</strong>
+                  <span>B2B 平台比价严重，投流见效慢；一次海外展会动辄十几万，回来跟进全靠人海。</span>
+                </li>
+                <li>
+                  <strong>传统获客软件年费贵，买完容易吃灰</strong>
+                  <span>一年几千上万买来的大多是“旧名录 + 粗暴群发”，业务员嫌不好用，钱打水漂。</span>
+                </li>
+                <li>
+                  <strong>新人培养慢，还怕数据外泄与飞单</strong>
+                  <span>把产品资料和客户记录交到第三方云端不放心，老业务员离职往往带走核心客户。</span>
+                </li>
+              </ul>
+            </article>
+
+            <article class="card card--sales">
+              <div class="card-head">
+                <span class="role-badge role-badge--blue">外贸业务员的日常</span>
+                <span class="card-sub">每天忙到晚，真正谈单没几小时</span>
+              </div>
+              <ul class="bullet-list">
+                <li>
+                  <strong>全网搜客户眼睛看花，重复劳动占大半天</strong>
+                  <span>翻 Google、搜地图、查社媒、抠官网邮箱，一天累死累活才整理出几十家公司。</span>
+                </li>
+                <li>
+                  <strong>模板群发石沉大海，定制背调又写不过来</strong>
+                  <span>千篇一律的开发信直接进垃圾箱；想给每家公司写定制信，研究官网就得半小时。</span>
+                </li>
+                <li>
+                  <strong>邮件一多就漏跟进，好商机白白凉掉</strong>
+                  <span>客户问了样品价或交期，忙着开发新客户回头就忘，辛辛苦苦找来的线索断在半路。</span>
+                </li>
+              </ul>
+            </article>
+          </div>
+
+          <div class="callout-banner">
+            <span class="callout-label">FTCS 的核心定位</span>
+            <p>AI 不是用来替代外贸业务员的，而是<strong>给每个业务员配一个 24 小时在线的外贸助理</strong>——找客、背调、写初稿 AI 干，把关、谈单、成交你拍板。</p>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 03 · 真实用户案例（先给结果，深色高对比）
+        ========================================================= -->
+        <section class="slide slide--dark" data-title="真实反馈：窗帘轨道卖家已推进到寄样" data-note="别急着讲功能，先给对方看真东西！这是真实做窗帘轨道的用户反馈：收到几封回信，其中客户直接问了样品价格、起订量和具体型号，最后顺利寄出样品。注意克制表达：我们只讲真实发生的寄样进展，不吹牛说包成交大货。点击任意截图可全屏放大查看细节。">
+          <header class="slide-header slide-header--dark">
+            <span class="eyebrow eyebrow--amber">02 · 先看真实结果</span>
+            <h2>用 FTCS 找到的海外客户，已经推进到<span class="text-amber">寄出样品</span></h2>
+          </header>
+
+          <!-- 三步进度节点 -->
+          <div class="milestone-bar">
+            <div class="milestone-item">
+              <span class="milestone-num">01</span>
+              <div>
+                <strong>收到多封客户回信</strong>
+                <span>窗帘轨道行业真实用户反馈</span>
+              </div>
+            </div>
+            <div class="milestone-arrow">→</div>
+            <div class="milestone-item">
+              <span class="milestone-num">02</span>
+              <div>
+                <strong>客户主动问样品价与 MOQ</strong>
+                <span>英文邮件里连目标型号都列好了</span>
+              </div>
+            </div>
+            <div class="milestone-arrow">→</div>
+            <div class="milestone-item milestone-item--highlight">
+              <span class="milestone-num">03</span>
+              <div>
+                <strong>样品订单已顺利寄出</strong>
+                <span>从陌生开发信推进到实质商机</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 四张脱敏真实证据（点击放大） -->
+          <div class="evidence-grid">
+            <figure class="evidence-card" data-zoom="/cases/sample-feedback/reply.png" data-caption="真实用户反馈：使用 FTCS 后陆续收到几封海外客户回信（已脱敏）">
+              <div class="evidence-img-wrap">
+                <img src="/cases/sample-feedback/reply.png" alt="用户反馈收到客户询盘" />
+              </div>
+              <figcaption>① 用户反馈收到多封回信 <span class="zoom-hint">点击放大</span></figcaption>
+            </figure>
+
+            <figure class="evidence-card evidence-card--wide" data-zoom="/cases/sample-feedback/inquiry.jpg" data-caption="海外买家英文询盘原件：明确询问轨道系统样品价格、MOQ 与具体型号（已脱敏）">
+              <div class="evidence-img-wrap">
+                <img src="/cases/sample-feedback/inquiry.jpg" alt="客户询盘邮件截图" />
+              </div>
+              <figcaption>② 买家询盘原件：问样品价、MOQ 与型号清单 <span class="zoom-hint">点击放大</span></figcaption>
+            </figure>
+
+            <figure class="evidence-card" data-zoom="/cases/sample-feedback/sample-chat.png" data-caption="用户后续反馈：其中一封回信已确认寄出样品（已脱敏）">
+              <div class="evidence-img-wrap">
+                <img src="/cases/sample-feedback/sample-chat.png" alt="客户反馈发样品" />
+              </div>
+              <figcaption>③ 进展回传：确认已安排寄样 <span class="zoom-hint">点击放大</span></figcaption>
+            </figure>
+
+            <figure class="evidence-card" data-zoom="/cases/sample-feedback/logistics.png" data-caption="样品发货订单与物流状态记录（已脱敏）">
+              <div class="evidence-img-wrap evidence-img-wrap--contain">
+                <img src="/cases/sample-feedback/logistics.png" alt="样品物流订单" />
+              </div>
+              <figcaption>④ 样品发货订单记录 <span class="zoom-hint">点击放大</span></figcaption>
+            </figure>
+          </div>
+
+          <p class="honest-disclaimer">
+            * 客观说明：以上为真实用户脱敏反馈，展示“从找到买家 → 收到具体询盘 → 寄出样品”的真实链路，不承诺所有行业或账号保证相同回复率与大货成交。
+          </p>
+        </section>
+
+        <!-- =========================================================
+             Slide 04 · 方案对比（纯人工 vs 传统 SaaS vs FTCS）
+        ========================================================= -->
+        <section class="slide slide--light" data-title="横向对比：FTCS 和传统获客工具有什么不同" data-note="老板和老业务员听过太多获客软件了，这一页专门帮他们做区分：FTCS 不是卖过期名录的爬虫，也不是群发垃圾邮件的工具，核心区别在懂产品、真背调、本地数据安全。">
+          <header class="slide-header">
+            <span class="eyebrow">03 · 为什么很多获客软件买了却不用？</span>
+            <h2>本质不同：FTCS 不是“爬虫群发”，而是懂流程的外贸智能体</h2>
+          </header>
+
+          <div class="compare-table-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th style="width: 17%;">关键维度</th>
+                  <th style="width: 25%;">纯人工手工开发</th>
+                  <th style="width: 26%;">传统获客 / 群发 SaaS</th>
+                  <th style="width: 32%;" class="col-ftcs">FTCS 外贸获客智能体</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="dim-cell">懂不懂产品</td>
+                  <td>靠老业务员经验，新人容易搜偏关键词</td>
+                  <td>只认固定关键词或海关编码，不懂卖点与场景</td>
+                  <td class="col-ftcs"><strong>自动读官网/画册</strong>，提炼产品画像与多轮精准买家用词</td>
+                </tr>
+                <tr>
+                  <td class="dim-cell">找客与背调</td>
+                  <td>手动翻 Google / 地图 / 社媒，一天看不了几十家</td>
+                  <td>批量导出陈旧名录，邮箱失效多、无业务匹配判断</td>
+                  <td class="col-ftcs"><strong>全网 + 地图 + 社媒自动探索</strong>，进官网做深度画像并 A/B/C 评分去重</td>
+                </tr>
+                <tr>
+                  <td class="dim-cell">开发信质量</td>
+                  <td>精写质量高，但太耗时间，发不出量</td>
+                  <td>模板批量群发，打开率低、极易伤域名进垃圾箱</td>
+                  <td class="col-ftcs"><strong>按每家公司背景写定制草稿</strong>，业务员审核微调后再发送</td>
+                </tr>
+                <tr>
+                  <td class="dim-cell">跟进与承接</td>
+                  <td>邮箱、表格、独立站割裂，忙起来容易漏</td>
+                  <td>通常只管“导名单”或“发信”，不管后续跟进</td>
+                  <td class="col-ftcs"><strong>内置微信式邮箱 + 每日工作建议 + 一句话建独立站</strong>，全链路闭环</td>
+                </tr>
+                <tr>
+                  <td class="dim-cell">数据与成本</td>
+                  <td>人工时间成本高，员工离职带走经验</td>
+                  <td>动辄数千至上万年费，客户数据存别人云服务器</td>
+                  <td class="col-ftcs"><strong>全本地电脑运行</strong>，客户资产留在公司；低门槛按需使用</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 05 · 核心能力①：产品资料 → 产品画像 → 分级海外买家（4 步交互）
+        ========================================================= -->
+        <section class="slide slide--light" data-title="核心能力①：从产品资料、产品画像到分级买家清单" data-note="这一页按空格或方向键顺次走完 4 步：1）丢进官网或产品资料；2）重点停一下看「产品画像」——AI 自动拆出公司资质、英文名、应用场景和差异化卖点，每项都能人工改，老板看得到“卖点标准化沉淀”，业务员看得到“AI 真懂产品”；3）多渠道自动探索；4）自动去重并按 A/B/C 评分分级。实测单次跑出 89 条线索，去重保留 86 条，直接筛出 10 家 A 级买家。">
+          <header class="slide-header">
+            <span class="eyebrow">04 · 核心能力 ① · 精准找客</span>
+            <h2>四步把产品资料，变成带评分的海外买家清单</h2>
+          </header>
+
+          <div class="split-showcase">
+            <div class="showcase-left">
+              <div class="step-cards step-cards--compact">
+                <button type="button" class="step-card is-active" data-tab-group="s5" data-tab-target="s5-1">
+                  <span class="step-idx">1</span>
+                  <div>
+                    <strong>丢进产品官网 / 说明书 / 画册</strong>
+                    <p>直接扔进网址或常见产品文档，无需手工整理表格，一键交给智能体读取。</p>
+                  </div>
+                </button>
+                <button type="button" class="step-card" data-tab-group="s5" data-tab-target="s5-2">
+                  <span class="step-idx">2</span>
+                  <div>
+                    <strong>AI 生成可编辑“产品画像”</strong>
+                    <p>自动提炼认证资质、英文名、应用场景与差异化卖点，人工确认后再扩词，新人也能直接复用。</p>
+                  </div>
+                </button>
+                <button type="button" class="step-card" data-tab-group="s5" data-tab-target="s5-3">
+                  <span class="step-idx">3</span>
+                  <div>
+                    <strong>全网 + 社媒 + 地图多渠道自动探索</strong>
+                    <p>自动访问潜在买家官网看主营业务，支持后台定时挂机跑，不占白天谈单时间。</p>
+                  </div>
+                </button>
+                <button type="button" class="step-card" data-tab-group="s5" data-tab-target="s5-4">
+                  <span class="step-idx">4</span>
+                  <div>
+                    <strong>自动去重 + A/B/C 分级评分</strong>
+                    <p>按域名去重并给出匹配理由与目标公司深度画像，优先攻最有希望的 A 级买家。</p>
+                  </div>
+                </button>
+              </div>
+
+              <div class="metric-strip metric-strip--compact">
+                <div class="metric-box">
+                  <span class="metric-val">89 条</span>
+                  <span class="metric-lbl">单次探索发现</span>
+                </div>
+                <div class="metric-box">
+                  <span class="metric-val">86 条</span>
+                  <span class="metric-lbl">评分去重保留</span>
+                </div>
+                <div class="metric-box metric-box--accent">
+                  <span class="metric-val">10 家</span>
+                  <span class="metric-lbl">A 级高匹配买家</span>
+                </div>
+              </div>
+              <p class="micro-caption">* 数据来自 FTCS 匿名企业完整实测录屏流程（官网公开案例可复核）</p>
+            </div>
+
+            <div class="showcase-right">
+              <div class="screen-frame">
+                <div class="screen-toolbar">
+                  <span class="dot-red"></span><span class="dot-yellow"></span><span class="dot-green"></span>
+                  <span class="screen-title" id="s5Title">步骤 1：录入产品资料（官网 / 说明书 / 画册）</span>
+                  <span class="screen-tip">点击截图放大</span>
+                </div>
+                <div class="tab-panel is-active" data-tab-panel="s5" id="s5-1">
+                  <img src="/screenshots/ftcs-资料.png" alt="录入产品资料" data-zoom="/screenshots/ftcs-资料.png" data-caption="步骤 1 · 录入资料：拖入产品官网链接或说明书/画册，由智能体自动解析" />
+                </div>
+                <div class="tab-panel" data-tab-panel="s5" id="s5-2">
+                  <img src="/screenshots/ftcs-产品画像.png" alt="AI 生成可编辑产品画像" data-zoom="/screenshots/ftcs-产品画像.png" data-caption="步骤 2 · 产品画像：自动提取公司简介、认证资质、英文名、材料、应用场景与差异化卖点，全部支持人工微调确认" />
+                </div>
+                <div class="tab-panel" data-tab-panel="s5" id="s5-3">
+                  <img src="/screenshots/ftcs-线索探索.png" alt="多渠道线索探索" data-zoom="/screenshots/ftcs-线索探索.png" data-caption="步骤 3 · 多渠道探索：全网广撒网、社媒发现、地图发现自动寻找目标海外买家" />
+                </div>
+                <div class="tab-panel" data-tab-panel="s5" id="s5-4">
+                  <img src="/screenshots/ftcs-线索.png" alt="评分去重后的线索库" data-zoom="/screenshots/ftcs-线索.png" data-caption="步骤 4 · 评分去重：自动按域名去重并输出 A/B/C 分级与匹配理由" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 06 · 核心能力②：定制开发信 + 微信式工作区邮箱
+        ========================================================= -->
+        <section class="slide slide--light" data-title="核心能力②：定制开发信审核 + 微信式工作区邮箱" data-note="外贸人最怕两件事：一是发出去的信像机器人进垃圾箱，二是客户回信以后埋在一堆邮件里漏看。这一页点切换按钮，左边展示定制开发信草稿审核，右边展示像微信聊天一样的联系人邮件时间线。">
+          <header class="slide-header">
+            <span class="eyebrow">05 · 核心能力 ② · 高效触达与跟进</span>
+            <h2>拒绝垃圾群发：一客一信先审核，像用微信一样跟进邮件</h2>
+          </header>
+
+          <div class="split-showcase split-showcase--reverse">
+            <div class="showcase-right">
+              <div class="screen-frame">
+                <div class="screen-toolbar">
+                  <span class="dot-red"></span><span class="dot-yellow"></span><span class="dot-green"></span>
+                  <span class="screen-title" id="s6Title">开发信草稿：结合目标公司背景定制，人工把关再发</span>
+                  <span class="screen-tip">点击截图放大</span>
+                </div>
+                <div class="tab-panel is-active" data-tab-panel="s6" id="s6-1">
+                  <img src="/screenshots/ftcs-邮件.png" alt="开发信草稿与审核界面" data-zoom="/screenshots/ftcs-邮件.png" data-caption="FTCS 开发信审核：针对目标公司主营业务撰写英文草稿，支持多收件人，人工确认后再发出" />
+                </div>
+                <div class="tab-panel" data-tab-panel="s6" id="s6-2">
+                  <img src="/screenshots/ftcs-邮箱.png" alt="微信式工作区邮箱" data-zoom="/screenshots/ftcs-邮箱.png" data-caption="FTCS 工作区邮箱（v0.6.4）：按联系人聚合时间线，支持引用客户询价直接附报价单回复" />
+                </div>
+              </div>
+            </div>
+
+            <div class="showcase-left">
+              <div class="step-cards">
+                <button type="button" class="step-card is-active" data-tab-group="s6" data-tab-target="s6-1">
+                  <span class="step-idx">A</span>
+                  <div>
+                    <strong>一客一策写草稿，人机协同把关</strong>
+                    <p>AI 结合对方公司官网业务与我方卖点生成英文草稿，支持同公司多收件人。<strong>绝不偷偷乱发</strong>，由业务员审核润色后再用，保住域名与邮箱信誉。</p>
+                  </div>
+                </button>
+                <button type="button" class="step-card" data-tab-group="s6" data-tab-target="s6-2">
+                  <span class="step-idx">B</span>
+                  <div>
+                    <strong>像聊天软件一样的“工作区邮箱”</strong>
+                    <p>接入企业邮箱或 Gmail，左侧是联系人与未读红点，右侧是完整往来时间线；支持<strong>引用客户询价原话直接附报价单回复</strong>，再也不翻几十封往来邮件。</p>
+                  </div>
+                </button>
+              </div>
+
+              <div class="value-pills-box">
+                <div class="vp-item">
+                  <strong>业务员感受</strong>
+                  <span>写信速度提升数倍，重要询盘一眼看到不漏回</span>
+                </div>
+                <div class="vp-item">
+                  <strong>老板感受</strong>
+                  <span>品牌形象专业不掉价，沟通记录完整沉淀在本地</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 07 · 核心能力③：每日工作建议 + 后台挂机（v0.6.6 亮点）
+        ========================================================= -->
+        <section class="slide slide--light" data-title="核心能力③：早上打开电脑，AI 告诉你今天先干嘛" data-note="这一页直接看右边最新实机截图！指给对方看里面的两个真实定时任务：晚上 23:00 自动跑标准获客，早上 07:00 自动生成「今日工作」清单。业务员 9 点打卡打开电脑，不用到处翻，直接看到今天该先审哪几封高分买家开发信、给哪家新线索写信。对老板来说，这意味着新人也有“老外贸总监”每天带节奏。">
+          <header class="slide-header">
+            <span class="eyebrow">06 · 核心能力 ③ · 主动提醒与后台运行（v0.6.6 新特性）</span>
+            <h2>晚上挂机找客户，早上打开电脑 AI 直接列好“今日工作”</h2>
+          </header>
+
+          <div class="daily-grid daily-grid--real">
+            <div class="daily-left">
+              <div class="rhythm-card">
+                <div class="rhythm-head">
+                  <img src="/icon.png" alt="贸贸" class="tiny-mascot" />
+                  <div>
+                    <strong>全自动外贸日节奏</strong>
+                    <span>托盘后台运行 · 开机自启 · 贸贸悬浮窗实时看进度</span>
+                  </div>
+                </div>
+
+                <div class="rhythm-list">
+                  <div class="rhythm-step">
+                    <span class="rhythm-time">23:00</span>
+                    <div>
+                      <strong>夜间自动跑“标准获客”</strong>
+                      <p>下班挂机在后台按计划探索新买家、自动去重并完成评分。</p>
+                    </div>
+                  </div>
+                  <div class="rhythm-step">
+                    <span class="rhythm-time rhythm-time--blue">07:00</span>
+                    <div>
+                      <strong>自动生成“今日工作建议”</strong>
+                      <p>结合昨晚探索结果、待审草稿与邮箱往来，按商机优先级排序。</p>
+                    </div>
+                  </div>
+                  <div class="rhythm-step">
+                    <span class="rhythm-time rhythm-time--amber">09:00</span>
+                    <div>
+                      <strong>打卡直达核心待办，不再漏单</strong>
+                      <p>点「去邮件审核」「去线索库」一键处理，不适合的建议可随时反馈。</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="dual-takeaway">
+                <div>
+                  <strong>给业务员</strong>
+                  <p>一上班直接抓最容易成交的商机，不再面对空白屏幕发呆。</p>
+                </div>
+                <div>
+                  <strong>给老板</strong>
+                  <p>新人也有“老外贸总监”每天带节奏，不再因为忘跟进白白丢单。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="daily-right">
+              <div class="screen-frame">
+                <div class="screen-toolbar">
+                  <span class="dot-red"></span><span class="dot-yellow"></span><span class="dot-green"></span>
+                  <span class="screen-title">FTCS v0.6.6 真实首页：今日工作建议 + 23:00/07:00 定时任务</span>
+                  <span class="screen-tip">点击截图放大</span>
+                </div>
+                <div class="tab-panel is-active">
+                  <img src="/screenshots/ftcs-首页.png" alt="FTCS v0.6.6 首页工作台" data-zoom="/screenshots/ftcs-首页.png" data-caption="FTCS v0.6.6 实机首页：自动列出今日待审开发信与高分线索撰写建议，下方展示 23:00 自动获客与 07:00 生成今日建议定时任务" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 08 · 进阶闭环：一句话建外贸独立站
+        ========================================================= -->
+        <section class="slide slide--light" data-title="进阶闭环：一句话建外贸独立站，让好客户自己上门" data-note="外贸人都懂一个细节：你给老外发了开发信，对方第一反应就是搜你的公司官网！如果连个像样的英文官网都没有，信任感直接打对折。FTCS 已经支持直接用现有产品资料，一句话生成并发布专业外贸独立站——主动出击 + 官网承接双引擎。">
+          <header class="slide-header">
+            <span class="eyebrow">07 · 进阶闭环 · 主动出击 + 被动承接</span>
+            <h2>发完开发信，老外一定会查你官网——FTCS 支持“一句话建独立站”</h2>
+          </header>
+
+          <div class="site-showcase">
+            <div class="site-points">
+              <div class="point-card">
+                <span class="point-icon">01</span>
+                <div>
+                  <strong>不用花几万找外包，直接复用产品资料</strong>
+                  <p>你已经录入的产品画像、卖点和图片，AI 直接排版成符合海外买家审美习惯的英文独立站。</p>
+                </div>
+              </div>
+              <div class="point-card">
+                <span class="point-icon">02</span>
+                <div>
+                  <strong>改文案、加产品像聊天一样简单</strong>
+                  <p>不用懂代码，对着智能体提要求即可修改页面内容并一键发布上线，随时配合展会和新品节奏更新。</p>
+                </div>
+              </div>
+              <div class="point-card">
+                <span class="point-icon">03</span>
+                <div>
+                  <strong>提升开发信信任度 + 承接自然搜索询盘</strong>
+                  <p>开发信里附上专业独立站链接，买家一眼看到实力；长期沉淀 SEO 流量，让好客户自己找上门。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="site-screens">
+              <figure class="site-screen-card" data-zoom="/screenshots/ftcs-独立站.png" data-caption="FTCS 一句话建独立站：对话式生成、预览与一键发布">
+                <div class="site-screen-label">① 在 FTCS 里对话生成与发布</div>
+                <img src="/screenshots/ftcs-独立站.png" alt="FTCS 独立站创建界面" />
+              </figure>
+              <figure class="site-screen-card site-screen-card--accent" data-zoom="/screenshots/独立站成品.png" data-caption="FTCS 生成的外贸独立站成品页面效果">
+                <div class="site-screen-label">② 生成的外贸英文独立站成品效果</div>
+                <img src="/screenshots/独立站成品.png" alt="外贸独立站成品界面" />
+              </figure>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 09 · 老板最关心的 3 个底线问题
+        ========================================================= -->
+        <section class="slide slide--light" data-title="打消顾虑：老板最关心的安全、上手与可控性" data-note="在聊费用之前，先把老板最担心的三个底线问题讲透：数据会不会外泄？员工会不会嫌难用？会不会乱发邮件毁了公司域名？打消这三个顾虑后，下一页直接摊开三种透明收费模式。">
+          <header class="slide-header">
+            <span class="eyebrow">08 · 外贸老板最关心的 3 个底线问题</span>
+            <h2>数据留本地、10 分钟上手、域名信誉牢牢握在自己手里</h2>
+          </header>
+
+          <div class="grid-3 concern-grid">
+            <article class="concern-card">
+              <div class="concern-icon concern-icon--navy">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  <path d="m9 12 2 2 4-4"/>
+                </svg>
+              </div>
+              <h3>① 客户数据安不安全？</h3>
+              <p class="concern-lead">全部跑在自己电脑本地，不交第三方云端</p>
+              <ul class="mini-list">
+                <li>产品报价资料、海外买家清单、邮箱往来全部保存在本机工作区硬盘。</li>
+                <li>不用担心竞争对手在公共 SaaS 平台撞库或同行共享同一批名单。</li>
+                <li>中大型工厂还支持私有化部署到公司内网，企业级隔离防泄密。</li>
+              </ul>
+            </article>
+
+            <article class="concern-card">
+              <div class="concern-icon concern-icon--blue">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
+                  <circle cx="12" cy="12" r="10"/>
+                  <polyline points="12 6 12 12 16 14"/>
+                </svg>
+              </div>
+              <h3>② 业务员上手难不难？</h3>
+              <p class="concern-lead">Windows 一键安装，10 分钟跑出第一批线索</p>
+              <ul class="mini-list">
+                <li>提供国内高速安装包，官方通道零配置即开即用，打开就有流程引导。</li>
+                <li>界面全部是外贸人熟悉的动作：录入 → 画像 → 探索 → 线索 → 邮件。</li>
+                <li>老业务员 5 分钟提效，刚入职的新人也能照着流程当天出活。</li>
+              </ul>
+            </article>
+
+            <article class="concern-card concern-card--highlight">
+              <div class="concern-icon concern-icon--amber">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                  <polyline points="22 4 12 14.01 9 11.01"/>
+                </svg>
+              </div>
+              <h3>③ 会不会毁域名、被软件绑架？</h3>
+              <p class="concern-lead">人机把关不群发，数据与选择权全归你</p>
+              <ul class="mini-list">
+                <li><strong>绝不盲目群发垃圾信</strong>：每封开发信先生成草稿，人工审核后再发，保护企业邮箱信誉。</li>
+                <li><strong>不被高额年费锁死</strong>：支持免费自配、按量付费或私有化部署，丰俭由人。</li>
+                <li><strong>标准文件本地留存</strong>：你积累的产品画像与线索资产，永远留在自己电脑里。</li>
+              </ul>
+            </article>
+          </div>
+
+          <div class="cost-compare-bar">
+            <span class="cost-tag">核心原则</span>
+            <span>数据不上传第三方公共库 · 邮件不绕过人工盲发 · 收费不绑架高额年费</span>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 10 · 三种收费与合作模式（BYOK / 官方通道 / 私有化部署）
+        ========================================================= -->
+        <section class="slide slide--light" data-title="收费策略：BYOK 免费 / 官方按量通道 / 企业私有化部署" data-note="这一页直接把账算透明！重点讲清楚为什么大多数人选中间的「官方通道」最划算：BYOK 虽然软件全免费，但自己配大模型、联网搜索、Google 地图、Hunter 四套服务不仅有技术门槛，单独订阅加起来每个月 800 多还用不完浪费；用免费额度又跑不了几次。官方通道零配置、用多少花多少。外贸工厂和中大型团队重点看右边「私有化部署」：内网隔离、团队多账号管控、可对接企业系统、专属交付培训。">
+          <header class="slide-header">
+            <span class="eyebrow">09 · 透明灵活的收费策略</span>
+            <h2>三种使用模式：零浪费按量起步，也能满足外贸工厂企业级落地</h2>
+          </header>
+
+          <div class="pricing-grid">
+            <!-- 模式 1：BYOK -->
+            <article class="pricing-card pricing-card--byok">
+              <div class="pricing-head">
+                <span class="pricing-mode-tag">模式一 · 自配钥匙</span>
+                <h3>BYOK 模式</h3>
+                <div class="pricing-price">
+                  <strong>软件全免费</strong>
+                  <span>自行接入外部服务</span>
+                </div>
+                <p class="pricing-fit">适合：具备技术折腾能力 / 已有现成 API 账号的用户</p>
+              </div>
+
+              <div class="pricing-body">
+                <div class="pricing-section-label">优势</div>
+                <ul class="pricing-list pricing-list--ok">
+                  <li>FTCS 客户端免费开源，零软件使用费</li>
+                  <li>完全自由选择自己偏好的第三方服务商</li>
+                </ul>
+
+                <div class="pricing-section-label pricing-section-label--warn">需注意的隐性成本</div>
+                <ul class="pricing-list pricing-list--warn">
+                  <li><strong>配置有技术门槛</strong>：需手动申请并对接大模型、联网搜索、Google 地图、Hunter 4 项服务</li>
+                  <li><strong>单独订阅浪费大</strong>：4 项分别包月合计通常 <strong>¥800+ / 月</strong>，单人根本用不完</li>
+                  <li><strong>免费额度不耐用</strong>：若用各平台免费额度，通常跑不了几次就会触顶中断</li>
+                </ul>
+              </div>
+            </article>
+
+            <!-- 模式 2：官方通道（主推） -->
+            <article class="pricing-card pricing-card--official">
+              <span class="recommend-ribbon">★ 90% 外贸人首选 · 最划算</span>
+              <div class="pricing-head pricing-head--official">
+                <span class="pricing-mode-tag pricing-mode-tag--amber">模式二 · 开箱即用</span>
+                <h3>官方通道模式</h3>
+                <div class="pricing-price pricing-price--official">
+                  <strong>按量付费</strong>
+                  <span>用多少花多少 · 不浪费</span>
+                </div>
+                <p class="pricing-fit">适合：外贸业务员、SOHO、中小外贸团队</p>
+              </div>
+
+              <div class="pricing-body">
+                <div class="pricing-section-label pricing-section-label--blue">为什么最推荐？</div>
+                <ul class="pricing-list pricing-list--star">
+                  <li><strong>零配置、3 分钟上手</strong>：大模型 + 联网搜索 + Google 地图 + Hunter 邮箱全部内置打通，无需折腾任何密钥</li>
+                  <li><strong>纯按量计费，拒绝隐性浪费</strong>：不用为 4 个平台交 ¥800+/月固定订阅费，跑一次算一次，不用不花钱</li>
+                  <li><strong>稳定不中断，小额即可试跑</strong>：告别免费额度动不动限流报错，先小成本跑通自家产品，满意再加量</li>
+                  <li><strong>官方持续维护通道</strong>：无需自己盯海外接口变动或汇率支付问题</li>
+                </ul>
+              </div>
+            </article>
+
+            <!-- 模式 3：私有化部署 -->
+            <article class="pricing-card pricing-card--enterprise">
+              <div class="pricing-head pricing-head--navy">
+                <span class="pricing-mode-tag pricing-mode-tag--light">模式三 · 企业级方案</span>
+                <h3>私有化部署</h3>
+                <div class="pricing-price pricing-price--dark">
+                  <strong>商务对接</strong>
+                  <span>按企业规模定制方案</span>
+                </div>
+                <p class="pricing-fit">适合：外贸工厂、工贸一体、中大型外贸企业</p>
+              </div>
+
+              <div class="pricing-body">
+                <div class="pricing-section-label">企业级专属优势</div>
+                <ul class="pricing-list pricing-list--ok">
+                  <li><strong>企业级数据绝对隔离</strong>：部署至自有服务器/内网，核心产品底价、客户名单与沟通记录 100% 归公司，彻底防泄密防飞单</li>
+                  <li><strong>多业务员统一管控</strong>：支持团队多账号、额度配额管理与标准产品画像共享，新人快速复制销冠打法</li>
+                  <li><strong>可对接现有系统 &amp; 定制</strong>：按需打通企业邮箱 / CRM / ERP，或定制细分行业找客与背调流程</li>
+                  <li><strong>专属交付与全员培训</strong>：1 对 1 协助部署上线、全员实操培训与长期专属技术护航</li>
+                </ul>
+              </div>
+            </article>
+          </div>
+
+          <div class="pricing-footnote">
+            <span class="cost-tag">一句话选型</span>
+            <span>爱折腾技术选 <strong>BYOK 免费版</strong></span>
+            <span class="sep-dot">·</span>
+            <span>想省钱省心直接跑客户选 <strong>官方通道按量付费</strong></span>
+            <span class="sep-dot">·</span>
+            <span>外贸工厂 / 团队批量落地支持 <strong>私有化部署商务对接</strong></span>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 11 · 适用人群与落地打法
+        ========================================================= -->
+        <section class="slide slide--light" data-title="落地场景：SOHO 与外贸公司各自怎么用最划算" data-note="帮对方根据自身团队规模“对号入座”。SOHO 和小团队看左边：用官方通道按量起步，一个人活成一支外贸部；有团队的工贸老板看右边：用官方通道或私有化部署武装现有业务员，把好流程标准化、把客户留在公司。">
+          <header class="slide-header">
+            <span class="eyebrow">10 · 对号入座 · 落地打法</span>
+            <h2>无论你是单干 SOHO 还是带团队的老板，都能立刻跑起来</h2>
+          </header>
+
+          <div class="grid-2 persona-grid">
+            <article class="persona-card">
+              <div class="persona-top persona-top--blue">
+                <span class="persona-tag">场景 A · 推荐官方通道按量付费</span>
+                <h3>外贸 SOHO / 1–3 人初创团队</h3>
+                <p>一个人活成一支完整的外贸部</p>
+              </div>
+              <div class="persona-body">
+                <div class="routine-row">
+                  <span class="time-pill">下班 / 夜间</span>
+                  <p>设置好定时任务，电脑后台自动按目标市场跑全网、社媒与地图线索。</p>
+                </div>
+                <div class="routine-row">
+                  <span class="time-pill">早上 9:00</span>
+                  <p>看“今日工作建议”，优先回复高意向询盘，30 分钟审完昨晚的 A 级开发信草稿。</p>
+                </div>
+                <div class="routine-row">
+                  <span class="time-pill">有空档时</span>
+                  <p>顺手用“一句话建站”搭出英文产品站，发开发信时更有底气。</p>
+                </div>
+                <div class="persona-result">
+                  核心收益：<strong>零配置省掉 ¥800+/月多平台订阅，按量低成本稳定触达新买家</strong>
+                </div>
+              </div>
+            </article>
+
+            <article class="persona-card">
+              <div class="persona-top persona-top--navy">
+                <span class="persona-tag">场景 B · 推荐官方通道 / 私有化部署</span>
+                <h3>外贸公司 / 工贸一体工厂老板</h3>
+                <p>武装全员效率，把客户资产沉淀在公司</p>
+              </div>
+              <div class="persona-body">
+                <div class="routine-row">
+                  <span class="time-pill">武装老员工</span>
+                  <p>把老业务员从繁琐搜客中解放出来，把精力全部花在报价、寄样与大客户谈判。</p>
+                </div>
+                <div class="routine-row">
+                  <span class="time-pill">快带新员工</span>
+                  <p>公司产品资料直接沉淀为统一产品画像，新人第一周就能按标准跑出高质量开发信。</p>
+                </div>
+                <div class="routine-row">
+                  <span class="time-pill">守住公司资产</span>
+                  <p>线索库与沟通记录留在公司本地或私有化内网，支持团队管控，不再随人员流动流失。</p>
+                </div>
+                <div class="persona-result persona-result--navy">
+                  核心收益：<strong>用更低的成本武装整个外贸部，客户覆盖面翻倍、资产不流失</strong>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             Slide 12 · 结尾 & 立即体验与合作对接（CTA）
+        ========================================================= -->
+        <section class="slide slide--dark slide--cta" data-title="结尾：立即试跑与合作对接" data-note="收尾给出清晰、低门槛的下一步动作：1）如果是业务员或 SOHO，可以直接扫码下载、领官方通道体验额度，马上拿自家产品试跑一份分级线索样例看效果；2）如果是外贸工厂或中大型企业老板，可以直接加微信进一步沟通私有化部署方案与报价。">
+          <div class="cover-bg-grid" aria-hidden="true"></div>
+          <div class="cover-glow cover-glow--blue" aria-hidden="true"></div>
+          <div class="cover-glow cover-glow--amber" aria-hidden="true"></div>
+
+          <div class="cta-layout">
+            <div class="cta-left">
+              <span class="eyebrow eyebrow--amber">11 · 眼见为实 · 今天就用自家产品试跑</span>
+              <h2 class="cta-title">
+                别光听 PPT 讲，<br />
+                把你的产品资料交给我，<br />
+                <span class="text-amber">10 分钟看到第一批精准买家</span>
+              </h2>
+
+              <div class="cta-steps">
+                <div class="cta-step">
+                  <span>1</span>
+                  <div>
+                    <strong>下载 Windows 版 FTCS（v0.6.6）</strong>
+                    <p>访问官网 <code class="url-inline">https://ftcs.ai-utills.com</code>（国内高速镜像直下，支持 BYOK 与官方通道）</p>
+                  </div>
+                </div>
+                <div class="cta-step">
+                  <span>2</span>
+                  <div>
+                    <strong>外贸业务员 / SOHO：扫码领官方通道体验额度</strong>
+                    <p>零配置开箱即用，可先拿 1 款自家产品免费试跑，直观看到分级买家清单与开发信效果</p>
+                  </div>
+                </div>
+                <div class="cta-step">
+                  <span>3</span>
+                  <div>
+                    <strong>外贸工厂 / 企业老板：沟通私有化部署方案</strong>
+                    <p>支持内网隔离部署、团队多账号管理、现有系统对接与全员实操培训</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cta-right">
+              <div class="qr-card">
+                <img src="/icon.png" alt="贸贸" class="qr-mascot" />
+                <div class="qr-img-wrap" data-zoom="/wechat-qr.jpg" data-caption="扫码添加微信：领官方通道体验额度 / 预约私有化部署咨询">
+                  <img src="/wechat-qr.jpg" alt="微信二维码" class="qr-img" />
+                </div>
+                <div class="qr-meta">
+                  <strong>扫码领体验额度 &amp; 咨询私有化方案</strong>
+                  <p>官网：ftcs.ai-utills.com · 点击二维码可放大</p>
+                  <p>电话 / 微信：+86 178-5203-2649</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <footer class="slide-footer slide-footer--dark">
+            <span>FTCS 外贸获客智能体 · 让好客户自己上门，让每封开发信更有把握</span>
+            <span>欢迎交流 · 随时可直接拿你的产品实机演示</span>
+          </footer>
+        </section>
+
+      </div>
+    </main>
+
+    <!-- 底部悬浮控制栏 -->
+    <nav class="hud-bar" aria-label="演示控制栏">
+      <div class="hud-left">
+        <button type="button" id="btnPrev" class="hud-btn" title="上一页 (←)">←</button>
+        <span id="slideCounter" class="hud-counter">01 / 12</span>
+        <button type="button" id="btnNext" class="hud-btn" title="下一页 (→ / Space)">→</button>
+        <span id="slideTitleLabel" class="hud-title">封面</span>
+      </div>
+
+      <div class="hud-right">
+        <a href="/" class="hud-btn hud-btn--link" title="返回 FTCS 官网">返回官网</a>
+        <button type="button" id="btnNotes" class="hud-btn hud-btn--text" title="切换演讲者备注 (N)">演讲备注 (N)</button>
+        <button type="button" id="btnOverview" class="hud-btn hud-btn--text" title="全部幻灯片总览 (G)">目录总览 (G)</button>
+        <button type="button" id="btnPrint" class="hud-btn hud-btn--text" title="导出 PDF / 打印">导出 PDF</button>
+        <button type="button" id="btnFullscreen" class="hud-btn hud-btn--primary" title="全屏演示 (F)">全屏演示 (F)</button>
+      </div>
+    </nav>
+
+    <!-- 演讲者备注抽屉（默认收起，按 N 打开） -->
+    <aside id="notesDrawer" class="notes-drawer" hidden>
+      <div class="notes-header">
+        <strong>演讲口播提示 · <span id="notesSlideIdx">第 1 页</span></strong>
+        <button type="button" id="btnCloseNotes" class="close-btn" aria-label="关闭备注">×</button>
+      </div>
+      <p id="notesContent" class="notes-body"></p>
+    </aside>
+
+    <!-- 总览网格弹窗（按 G 打开） -->
+    <div id="overviewModal" class="overview-modal" hidden>
+      <div class="overview-inner">
+        <div class="overview-head">
+          <h3>全部页面目录（点击快速跳转）</h3>
+          <button type="button" id="btnCloseOverview" class="close-btn" aria-label="关闭总览">×</button>
+        </div>
+        <div id="overviewGrid" class="overview-grid"></div>
+      </div>
+    </div>
+
+    <!-- 截图点击全屏放大 Lightbox -->
+    <div id="lightboxModal" class="lightbox-modal" hidden>
+      <button type="button" id="btnCloseLightbox" class="lightbox-close" aria-label="关闭大图">×</button>
+      <figure class="lightbox-figure">
+        <img id="lightboxImg" src="" alt="" />
+        <figcaption id="lightboxCaption"></figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <script src="/deck/app.js"></script>
+</body>
+</html>

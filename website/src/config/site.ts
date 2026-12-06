@@ -43,6 +43,10 @@ export interface SiteConfig {
   phone?: string
   /** 页脚联系邮箱 */
   email?: string
+  /** 微信二维码路径（位于 public/） */
+  wechatQr: string
+  /** 品牌图标路径（位于 public/） */
+  iconPath: string
   /** 进度与问题：GitHub Issues */
   issuesUrl: string
   /** 下载页顶部提示（可选） */
@@ -76,6 +80,8 @@ export const siteConfig: SiteConfig = {
   ],
   phone: '+8617852032649',
   email: developerContact.email,
+  wechatQr: '/wechat-qr.jpg',
+  iconPath: '/icon.png',
   issuesUrl: 'https://github.com/Pedro-MAFS/ftcs/issues',
   downloadTip:
     '国内用户建议优先使用 Gitee 下载，速度通常明显更快；海外或 Gitee 不可用时可改用 GitHub。',

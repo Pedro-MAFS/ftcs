@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { siteConfig } from '../config/site'
+import { withBase } from '../lib/base'
+import { useWechatModal } from '../composables/useWechatModal'
 
+const { openWechatModal } = useWechatModal()
 const brandHost = siteConfig.brandSiteUrl.replace(/^https:\/\//, '')
 const year = new Date().getFullYear()
 </script>
@@ -9,9 +12,13 @@ const year = new Date().getFullYear()
   <footer class="site-footer">
     <div class="container site-footer__inner">
       <nav class="site-footer__row" aria-label="页脚导航">
-        <RouterLink to="/docs">帮助</RouterLink>
+        <RouterLink :to="{ path: '/', hash: '#pricing' }">收费与私有化</RouterLink>
         <span class="site-footer__sep" aria-hidden="true">·</span>
-        <a :href="siteConfig.issuesUrl" target="_blank" rel="noopener noreferrer">进度</a>
+        <RouterLink to="/cases/product-to-outreach">使用案例</RouterLink>
+        <span class="site-footer__sep" aria-hidden="true">·</span>
+        <a :href="withBase('deck/')" target="_blank" rel="noopener noreferrer">产品演示 PPT</a>
+        <span class="site-footer__sep" aria-hidden="true">·</span>
+        <RouterLink to="/docs/faq">常见问题</RouterLink>
         <span class="site-footer__sep" aria-hidden="true">·</span>
         <RouterLink to="/changelog">发布日志</RouterLink>
         <span class="site-footer__sep" aria-hidden="true">·</span>
@@ -22,6 +29,14 @@ const year = new Date().getFullYear()
         </a>
       </nav>
       <p v-if="siteConfig.phone || siteConfig.email" class="site-footer__row">
+        <button
+          type="button"
+          class="footer-wechat-btn"
+          @click="openWechatModal()"
+        >
+          微信扫码咨询
+        </button>
+        <span class="site-footer__sep" aria-hidden="true">·</span>
         <a v-if="siteConfig.phone" :href="`tel:${siteConfig.phone}`">电话 {{ siteConfig.phone }}</a>
         <span
           v-if="siteConfig.phone && siteConfig.email"
