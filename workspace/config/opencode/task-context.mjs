@@ -5,7 +5,7 @@ import path from 'node:path'
 
 const saveSuggestions = 'lead-store_daily_suggestions_save'
 const lifecycle = new Set(['lead-store_task_begin', 'lead-store_task_done'])
-const siteTools = new Set(['lead-store_site_status', 'lead-store_site_preview', 'lead-store_site_open_preview', 'lead-store_site_stop_preview', 'lead-store_site_build', 'lead-store_site_publish', 'lead-store_site_domains_list', 'lead-store_site_domain_check', 'lead-store_site_domain_add', 'lead-store_site_domain_delete'])
+const siteTools = new Set(['lead-store_site_refresh', 'lead-store_site_status', 'lead-store_site_preview', 'lead-store_site_open_preview', 'lead-store_site_stop_preview', 'lead-store_site_build', 'lead-store_site_publish', 'lead-store_site_domains_list', 'lead-store_site_domain_check', 'lead-store_site_domain_add', 'lead-store_site_domain_delete'])
 const writes = new Set([
   'product_save',
   'inputs_ensure_dir',

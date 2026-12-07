@@ -249,6 +249,12 @@ describeSend('sendFreeDialogue', () => {
       assert.equal((await runner.replyToPendingPermission('once')).ok, true)
       assert.equal(replies.find(item => item.requestID === 'external-shell-permission')?.reply, 'once')
       fs.renameSync(site, path.join(root, 'site-removed'))
+      const refreshCall = { sessionID: 'ses_site', callID: 'site-refresh', tool: 'lead-store_site_refresh' }
+      assert.equal(runner.authorize(refreshCall, {}), undefined)
+      assert.deepEqual(await runner.siteTool(refreshCall, 'site_refresh'), { name: 'site_refresh', actualRoot: root, active: true })
+      assert.throws(() => runner.authorize({ ...refreshCall, sessionID: 'other' }, {}), /会话/)
+      assert.throws(() => runner.authorize(siteCall, {}), /独立站不可用/)
+      await assert.rejects(runner.siteTool(refreshCall, 'site_preview'), /不可用/)
       stream.push(part('shell-1', 'bash', { status: 'running', input: { command: 'npm run build' }, time: { start: 4 } }))
       stream.push({ type: 'permission.asked', properties: { id: 'shell-permission', sessionID: 'ses_site', permission: 'bash', patterns: ['npm run build'], metadata: { command: 'npm run build' }, tool: { messageID: 'msg', callID: 'shell-1' } } })
       await until(() => emitted.some(event => event.type === 'permission-ask' && event.pending?.command === 'npm run build'))

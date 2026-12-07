@@ -53,19 +53,27 @@ test('disconnected accounts, pending installation and a different Cloudflare acc
   for (const state of [{ connected: false }, { connected: true, accountId: 'other' }]) {
     ipc.getCloudflareState = async () => state
     const snapshot = await readSitePage(ipc)
-    assert.equal(snapshot.github.authorized, true)
+    assert.ok('authorized' in snapshot.github && snapshot.github.authorized)
     assert.equal(snapshot.deployment, null)
     assert.equal(snapshot.domains, null)
   }
 })
 
-test('failed connection and domain checks report the affected service and can be retried', async () => {
+test('remote check failures preserve the local site and the distinction between unknown and empty', async () => {
   const ipc = api()
   ipc.getGithubState = async () => ({ connected: false, checkFailed: true, message: '网络超时' })
-  await assert.rejects(readSitePage(ipc), /GitHub.*网络超时/)
+  const disconnected = await readSitePage(ipc)
+  assert.equal(disconnected.site.status, 'ready')
+  assert.equal(disconnected.github.checkFailed, true)
   ipc.getGithubState = api().getGithubState
   ipc.listSiteDomains = async () => ({ ok: false, message: 'HTTP 503' })
-  await assert.rejects(readSitePage(ipc), /Cloudflare 域名.*503/)
+  ipc.getSitePagesStatus = async () => { throw new Error('网络超时') }
+  const unknown = await readSitePage(ipc)
+  assert.equal(unknown.deployment, null)
+  assert.match(unknown.deploymentError, /Cloudflare 部署状态.*网络超时/)
+  assert.equal(unknown.domains, null)
+  assert.match(unknown.domainsError, /Cloudflare 域名.*503/)
+  assert.equal(unknown.release.commitSha, 'abc')
   ipc.listSiteDomains = api().listSiteDomains
   assert.equal((await readSitePage(ipc)).cloudflare.connected, true)
 })

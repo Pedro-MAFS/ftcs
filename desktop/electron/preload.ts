@@ -163,6 +163,11 @@ const api = {
     ipcRenderer.on(IPC.SITE_DOMAINS_EVENT, listener)
     return () => ipcRenderer.removeListener(IPC.SITE_DOMAINS_EVENT, listener)
   },
+  onSiteRefreshRequested: (callback: (value: { root: string }) => void): (() => void) => {
+    const listener = (_event: unknown, value: { root: string }) => callback(value)
+    ipcRenderer.on(IPC.SITE_REFRESH_REQUESTED, listener)
+    return () => ipcRenderer.removeListener(IPC.SITE_REFRESH_REQUESTED, listener)
+  },
   getAgentSiteRelease: (root: string): Promise<boolean> => ipcRenderer.invoke(IPC.SITE_AGENT_RELEASE_GET, root),
   onAgentSiteRelease: (callback: (value: { root: string; running: boolean }) => void): (() => void) => {
     const listener = (_event: unknown, value: { root: string; running: boolean }) => callback(value)

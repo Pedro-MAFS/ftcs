@@ -980,6 +980,7 @@ declare global {
       deleteSiteDomain: (root: string, name: string) => Promise<SiteResult<{ name: string; message: string }>>
       onSiteDomainsChanged: (callback: (value: { root: string }) => void) => () => void
       getAgentSiteRelease: (root: string) => Promise<boolean>
+      onSiteRefreshRequested: (callback: (value: { root: string }) => void) => () => void
       onAgentSiteRelease: (callback: (value: { root: string; running: boolean }) => void) => () => void
       prepareSiteRelease: (root: string, id: number, branch: string, acceptReadme: boolean) => Promise<SiteResult<SitePublishPreview>>
       cancelSiteRelease: (root: string) => Promise<SiteResult<void>>

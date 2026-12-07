@@ -15,18 +15,17 @@ function unwrap<T>(result: SiteResult<T>): T {
   return result.value
 }
 
-function connection<T extends { checkFailed?: boolean; message?: string }>(state: T): T {
-  if (state.checkFailed) throw new Error(state.message || '无法确认连接状态。')
-  return state
+async function connection<T extends { connected: boolean }>(label: string, read: () => Promise<T>) {
+  try { return await query(label, read) }
+  catch (err) { return { connected: false, checkFailed: true, message: String(err) } as const }
 }
 
 export async function readSitePage(api: SiteApi) {
   const [github, cloudflare, local] = await Promise.all([
-    query('GitHub 连接状态', async () => connection(await api.getGithubState())),
-    query('Cloudflare 连接状态', async () => connection(await api.getCloudflareState())),
+    connection('GitHub 连接状态', () => api.getGithubState()),
+    connection('Cloudflare 连接状态', () => api.getCloudflareState()),
     query('本地站点', async () => {
       const site = await api.getSite()
-      if (site.status === 'error') throw new Error(site.message)
       const root = site.workspaceRoot
       const [runtime, source, release] = await Promise.all([
         api.getSiteRuntime(root), api.getSiteSource(root),
@@ -36,12 +35,16 @@ export async function readSitePage(api: SiteApi) {
     }),
   ])
   const binding = local.release.cloudflare
-  const linked = !!(binding && local.release.target && local.release.commitSha && cloudflare.connected && binding.accountId === cloudflare.accountId)
+  const linked = !!(binding && local.release.target && local.release.commitSha && cloudflare.connected && 'accountId' in cloudflare && binding.accountId === cloudflare.accountId)
   const root = local.site.workspaceRoot
-  const [deployment, domains] = linked ? await Promise.all([
+  const [statusResult, domainsResult] = linked ? await Promise.allSettled([
     query('Cloudflare 部署状态', () => api.getSitePagesStatus(root).then(unwrap)),
     query('Cloudflare 域名', () => api.listSiteDomains(root).then(unwrap)),
-  ]) : [null, null]
+  ]) : []
+  const deployment = statusResult?.status === 'fulfilled' ? statusResult.value : null
+  const deploymentError = statusResult?.status === 'rejected' ? String(statusResult.reason) : ''
+  const domains = domainsResult?.status === 'fulfilled' ? domainsResult.value : null
+  const domainsError = domainsResult?.status === 'rejected' ? String(domainsResult.reason) : ''
   // Checking a deployment can update the persisted release record.
   if (deployment?.deploymentId) local.release = await query('发布记录', () => api.getSiteRelease(root).then(unwrap))
   if (domains && (domains.project !== local.release.cloudflare?.project || domains.accountId !== local.release.cloudflare?.accountId)) {
@@ -49,5 +52,5 @@ export async function readSitePage(api: SiteApi) {
   }
   // The main process checks the workspace root again after the remote requests.
   const agentRunning = await query('工作区发布状态', () => api.getAgentSiteRelease(root))
-  return { ...local, github, cloudflare, deployment, domains, agentRunning }
+  return { ...local, github, cloudflare, deployment, deploymentError, domains, domainsError, agentRunning }
 }

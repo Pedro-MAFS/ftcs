@@ -28,6 +28,7 @@ description: 按用户要求开发、修改、预览、构建或准备发布当�
 
 - 使用会话中实际提供的读、搜索及文件编辑工具；仅在当前会话经过桌面端许可时编辑 `website/` 内文件。其他路径继续遵守工作区规则。权限被拒绝时不要绕过。
 - 自由聊天中的 Bash/shell 请求需经用户逐次确认；工具支持指定工作目录时，可按实际需要提供。用户拒绝时不要换其他方式绕过。自动任务中的 Bash/shell 会被拒绝，不要等待授权。
+- 本轮在 `website/` 中实际创建或修改文件后，完成这一批写入时调用一次 `lead-store_site_refresh`，让独立站标签页重新读取工作区状态。用户明确要求刷新该标签页时也可直接调用，无需参数。
 - 用户要求预览时调用 `lead-store_site_preview` 启动 FTCS 管理的服务；用 `lead-store_site_status` 查询实际状态，已确认运行后可调用 `lead-store_site_open_preview` 打开内置浏览器。地址待确认、缺少依赖等情况请说明并引导用户到页面处理。
 - 用户要求停止或关闭预览服务时调用 `lead-store_site_stop_preview`；停止可能需要时间，根据返回状态或 `lead-store_site_status` 确认结果。此操作停止服务，不会自动关闭浏览器标签。
 - 用户要求构建时调用 `lead-store_site_build`，用 `lead-store_site_status` 查询结果；启动不代表成功。已在运行时不要重复启动。依赖安装仍由页面处理。

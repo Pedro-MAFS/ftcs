@@ -372,6 +372,11 @@ async function openManagedSitePreview(root: string, id: string, stillActive: () 
   sitePreviewTab = await openSitePreviewTab(url, siteRuntime.snapshot(root).preview.state === 'running', sitePreviewTab)
 }
 const siteAgentActions = new SiteAgentActions({
+  refreshTab: root => {
+    const contents = mainWindow?.webContents
+    if (!contents || contents.isDestroyed() || contents.isCrashed()) throw new Error('独立站窗口暂不可用。')
+    contents.send(IPC.SITE_REFRESH_REQUESTED, { root })
+  },
   snapshot: root => { siteSource.snapshot(root); return siteRuntime.snapshot(root) },
   startPreview: root => siteRuntime.startPreview(root),
   stopPreview: (root, id) => siteRuntime.cancel(root, 'preview', id),

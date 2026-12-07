@@ -2,6 +2,7 @@ import type { SiteRuntimeSnapshot } from './site-runtime'
 import type { PublishPreview, ReleaseRecord } from './site-publish'
 
 type Dependencies = {
+  refreshTab: (root: string) => void
   snapshot: (root: string) => SiteRuntimeSnapshot
   startPreview: (root: string) => string
   stopPreview: (root: string, id: string) => Promise<void>
@@ -33,6 +34,10 @@ export class SiteAgentActions {
     if (['site_domains_list', 'site_domain_check', 'site_domain_add', 'site_domain_delete'].includes(name)) {
       if (!this.deps.domains) throw new Error('域名管理不可用。')
       return this.deps.domains(name, root, args, stillActive)
+    }
+    if (name === 'site_refresh') {
+      this.deps.refreshTab(root)
+      return { requested: true, message: '已请求刷新独立站标签页。标签页未打开时，下次进入会读取最新状态。' }
     }
     const state = this.deps.snapshot(root)
     if (name === 'site_status') {

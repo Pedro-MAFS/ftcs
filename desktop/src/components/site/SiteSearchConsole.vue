@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import SiteSteps from './SiteSteps.vue'
 import { coversProduction, readableProperty, type SearchAction, type SearchSnapshot } from '../../../shared/search-console'
 
-const props = defineProps<{ root: string; deploymentId?: string; publishing: boolean; agentBusy: boolean }>()
-const emit = defineEmits<{ publish: []; edit: [prompt: string]; addTag: [url: string, tag: string] }>()
+const props = defineProps<{ root: string; deploymentId?: string; publishing: boolean; agentBusy: boolean; sourceChanged: boolean }>()
+const emit = defineEmits<{ publish: []; progress: [status: string]; edit: [prompt: string]; addTag: [url: string, tag: string] }>()
 const state = ref<SearchSnapshot>()
 const selected = ref(1)
-const expanded = ref(true)
 const choice = ref('')
 const property = ref('')
 const map = ref('')
@@ -29,7 +29,7 @@ const current = computed(() => {
   if (!validSite.value || !state.value?.setup) return 2
   if (bound.value) return 5
   if (state.value.setup.mode === 'existing') return 2
-  return state.value.setup.token && state.value.setup.onlineTag ? 4 : 3
+  return state.value.setup.verifiedAt || state.value.setup.onlineTag ? 4 : 3
 })
 const options = computed(() => (state.value?.properties ?? []).filter(p => coversProduction(p.siteUrl, choice.value))
   .sort((a, b) => Number(a.siteUrl.startsWith('sc-domain:')) - Number(b.siteUrl.startsWith('sc-domain:')) || b.siteUrl.length - a.siteUrl.length))
@@ -47,8 +47,7 @@ function apply(snapshot: SearchSnapshot) {
   if (!snapshot.addresses.includes(choice.value)) choice.value =
     snapshot.addresses.includes(snapshot.setup?.productionUrl ?? '') ? snapshot.setup!.productionUrl : snapshot.addresses[0] || ''
   if (!map.value || previous?.setup?.mapUrl !== snapshot.setup?.mapUrl) map.value = snapshot.setup?.mapUrl || ''
-  if (!previous) { expanded.value = !snapshot.binding; selected.value = current.value }
-  else if (wasCurrent) selected.value = current.value
+  if (!previous || wasCurrent) selected.value = current.value
 }
 async function readState() {
   try {
@@ -67,8 +66,7 @@ async function act(action: SearchAction) {
     if (!result.ok) { await readState(); throw new Error(result.message) }
     apply(result.value)
     if (!alive) return
-    if (action.kind === 'disconnect') { expanded.value = true; choice.value = ''; map.value = '' }
-    if (result.value.error && !bound.value) expanded.value = true
+    if (action.kind === 'disconnect') { choice.value = ''; map.value = '' }
     if (action.kind === 'verify' && !bound.value && authed.value && validSite.value) selected.value = 4
     else if (action.kind !== 'maps' && action.kind !== 'cancel') selected.value = current.value
   } catch (err) { if (alive) error.value = err instanceof Error ? err.message : '操作失败，请重试。' }
@@ -83,10 +81,43 @@ function stepStatus(n: number) {
   if (n === 2) return validSite.value ? '已选择' : '待选择'
   if (!validSite.value || !s?.setup) return '待选择站点'
   if (s.setup.mode === 'existing' && bound.value && (n === 3 || n === 4)) return '沿用已有资源'
-  if (n === 3) return s.setup.onlineTag || bound.value ? '已上线' : s.setup.token ? '等待上线' : '待准备'
+  if (n === 3) {
+    if (s.setup.onlineTag || bound.value) return '已确认'
+    if (!s.setup.token) return '待获取标签'
+    if (s.setup.localTag !== 'ready') return '待添加'
+    return props.sourceChanged ? '待发布' : '待检查线上标签'
+  }
   if (n === 4) return bound.value ? '已绑定' : s.setup.verifiedAt ? '待绑定' : '待验证'
-  return !bound.value ? '待绑定' : s.setup.submittedAt ? '已提交' : '待提交'
+  return !bound.value ? '待绑定' : s.setup.mapListed === false && s.setup.submittedAt ? '待复查' : s.setup.submittedAt ? '已提交' : '待提交'
 }
+const statuses = computed(() => names.map((_, i) => stepStatus(i + 1)))
+const heading = computed(() => {
+  const s = state.value
+  if (!s) return '读取接入进度'
+  if (selected.value === 1) {
+    if (busy.value === 'connect') return '等待 Google 授权'
+    return s.reauth ? '需要重新授权 Google' : authed.value ? 'Google 账号已授权' : '连接 Google Search Console'
+  }
+  if (!authed.value) return '请先授权 Google'
+  if (selected.value === 2) {
+    if (!s.addresses.length) return '等待确认正式网址'
+    return property.value ? '绑定已有 Google 资源' : '为正式网址新增站点'
+  }
+  if (!s.setup || !validSite.value) return '请选择当前正式网址'
+  if (selected.value === 3) {
+    if (bound.value && s.setup.mode === 'existing') return '沿用已有资源的验证结果'
+    if (s.setup.onlineTag) return '线上首页已找到验证标签'
+    if (!s.setup.token) return '准备 Google 验证标签'
+    if (s.setup.localTag !== 'ready') return '将验证标签添加到首页'
+    return props.sourceChanged ? '验证标签已写入，等待上线' : '检查线上验证标签'
+  }
+  if (selected.value === 4) return bound.value ? 'Google 资源已绑定' : s.setup.verifiedAt ? '已确认所有权，继续绑定' : '请 Google 验证所有权'
+  if (!bound.value) return '等待绑定站点资源'
+  if (busy.value === 'maps') return '正在检查地图记录'
+  if (s.setup.submittedAt) return s.setup.mapListed === false ? 'Google 最近未列出此地图' : '站点地图已提交'
+  return '提交站点地图'
+})
+watch(() => state.value ? names[current.value - 1] + ' · ' + statuses.value[current.value - 1] : '', value => emit('progress', value))
 async function refresh() { if (!state.value) await readState(); if (authed.value && !busy.value) await act({ kind: 'refresh' }) }
 watch(() => props.deploymentId, (id, previous) => { if (id && id !== previous) void refresh() })
 onMounted(async () => {
@@ -100,20 +131,13 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
 
 <template>
   <section class="console" aria-label="Google Search Console">
-    <header><div><h2>Google Search Console</h2>
-      <p v-if="bound && state?.binding">{{ state.binding.productionUrl }} · {{ state.binding.siteUrl }}</p>
-      <p v-else>{{ authed ? '继续接入正式站点，获取 Google 搜索表现。' : '连接正式站点，了解买家如何通过 Google 找到你。' }}</p>
-    </div>
-      <button v-if="state?.account" class="secondary" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起进度' : '查看接入进度' }}</button>
-    </header>
+    <p v-if="!state && !error" role="status">正在读取搜索接入进度…</p>
     <p v-if="error || state?.error" role="alert">{{ error || state?.error }}</p>
     <button v-if="!state && error" class="secondary" @click="readState">重新加载</button>
-    <template v-if="expanded && state">
-      <nav aria-label="接入步骤"><button v-for="(name, i) in names" :key="name" :aria-pressed="selected === i + 1" :aria-current="current === i + 1 ? 'step' : undefined"
-        :class="{ selected: selected === i + 1 }" @click="selected = i + 1">
-        <strong>{{ i + 1 }}. {{ name }}</strong><small>{{ stepStatus(i + 1) }}</small>
-      </button></nav>
+    <SiteSteps v-if="state" label="接入进度" :steps="names" :statuses="statuses" :selected="selected - 1" @select="selected = $event + 1">
       <div class="detail" :aria-busy="!!busy">
+        <small>Google Search Console · {{ statuses[selected - 1] }}</small>
+        <h2>{{ heading }}</h2>
         <template v-if="selected === 1">
           <p v-if="state.account">Google 账号 · {{ state.account.email }}</p>
           <p>允许 FTCS 读取搜索表现、验证本站所有权并提交站点地图。</p>
@@ -139,10 +163,10 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
         <template v-else-if="selected === 3">
           <p v-if="state.setup.mode === 'existing'">此资源使用 Google 已有的验证结果。</p>
           <template v-else>
-            <p>{{ state.setup.productionUrl }} · {{ state.setup.onlineTag ? '已在正式首页找到验证标签。' : state.setup.localTag === 'ready' ? '验证标签已写入本地首页。发布后在此检查线上版本。' : '将以下标签加入正式首页的 head，再发布站点。' }}</p>
+            <p>{{ state.setup.productionUrl }} · {{ state.setup.onlineTag ? '已在正式首页找到验证标签。' : state.setup.localTag === 'ready' ? (sourceChanged ? '验证标签已写入本地首页，发布后回来检查线上标签。' : '本地首页已有验证标签，请检查线上首页是否已包含它。') : '将以下标签加入正式首页的 head，再发布站点。' }}</p>
             <code v-if="verificationTag">{{ verificationTag }}</code>
-            <button v-if="!state.setup.localTag" class="primary" :disabled="!!busy" @click="act({ kind: 'prepare', productionUrl: state.setup.productionUrl })">准备验证标签</button>
-            <button v-if="verificationTag && !state.setup.onlineTag" type="button" class="secondary"
+            <button v-if="!state.setup.token" class="primary" :disabled="!!busy" @click="act({ kind: 'prepare', productionUrl: state.setup.productionUrl })">准备验证标签</button>
+            <button v-if="verificationTag && !state.setup.onlineTag && state.setup.localTag !== 'ready'" type="button" class="secondary"
               :disabled="!!busy || agentBusy || publishing"
               :title="agentBusy ? '请先完成当前对话或任务' : '发送给智能体，检查并添加此验证标签'"
               @click="emit('addTag', state.setup.productionUrl, verificationTag)">去添加</button>
@@ -171,24 +195,19 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
         <p v-else>站点绑定后即可提交地图。</p>
         <p v-if="busy && busy !== 'connect'" role="status">正在检查接入状态…</p>
       </div>
-    </template>
+    </SiteSteps>
   </section>
 </template>
 
 <style scoped>
-.console { border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; background: var(--bg-panel); color: var(--text); }
-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-h2 { font-size: 16px; margin: 0; }
+.detail { padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); color: var(--text); }
+h2 { font-size: 21px; margin: 10px 0 16px; }
 p, small { color: var(--text-secondary); overflow-wrap: anywhere; }
 p { margin: 6px 0; font-size: 13px; }
-nav { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 15px; }
 button, select, input { font: inherit; color: var(--text); }
 button { border-radius: 6px; cursor: pointer; font-size: 13px; padding: 6px 10px; }
 button:disabled { opacity: .55; cursor: default; }
-nav button { flex: 1 1 100px; text-align: left; border: 1px solid transparent; background: var(--bg-hover); }
-nav small { display: block; margin-top: 3px; }
-nav .selected { border-color: var(--accent); color: var(--accent); }
-.detail { margin-top: 12px; }
+
 .detail button { margin: 4px 5px 0 0; }
 .primary { background: var(--accent); color: white; border: 1px solid var(--accent); }
 .secondary, select, input { background: var(--bg-elevated); border: 1px solid var(--border); }

@@ -5,7 +5,7 @@ import { SiteAgentActions } from './site-agent-actions.ts'
 import type { SiteRuntimeSnapshot } from './site-runtime.ts'
 import type { PublishPreview, ReleaseRecord } from './site-publish.ts'
 
-function fixture() {
+function fixture(refreshTab: (root: string) => void = () => {}) {
   const run = () => ({ id: '', state: 'idle' as const, message: '', log: '' })
   const state: SiteRuntimeSnapshot = { workspaceRoot: '/work', sequence: 1, outputDir: 'dist', dependencies: 'unknown', install: run(), preview: run(), build: run() }
   const target = { id: 1, owner: 'me', name: 'site', fullName: 'me/site', branch: 'main', private: false }
@@ -14,6 +14,7 @@ function fixture() {
   let starts = 0, builds = 0, notifications = 0, opens = 0, stops = 0, commits = 0
   const events: boolean[] = []
   const actions = new SiteAgentActions({
+    refreshTab,
     snapshot: () => state,
     startPreview: () => { starts++; state.preview = { ...state.preview, id: 'preview', state: 'starting' }; return 'preview' },
     stopPreview: async (_root, id) => { assert.equal(id, state.preview.id); stops++; state.preview = { ...state.preview, state: 'stopping' } },
@@ -26,6 +27,16 @@ function fixture() {
   })
   return { actions, state, release, preview, events, counts: () => ({ starts, builds, notifications, opens, stops, commits }) }
 }
+
+test('site refresh only requests a tab refresh for the active workspace', async () => {
+  const requests: string[] = []
+  const f = fixture(root => requests.push(root))
+  await assert.rejects(f.actions.execute('site_refresh', '/work', () => false), /会话已结束/)
+  const result = await f.actions.execute('site_refresh', '/work', () => true) as { requested: boolean }
+  assert.equal(result.requested, true)
+  assert.deepEqual(requests, ['/work'])
+  assert.deepEqual(f.counts(), { starts: 0, builds: 0, notifications: 0, opens: 0, stops: 0, commits: 0 })
+})
 
 test('agent actions use shared asynchronous runs and open only verified preview', async () => {
   const f = fixture(), active = () => true
@@ -60,6 +71,7 @@ test('reports when a requested stop has not been confirmed', async () => {
   const run = () => ({ id: '', state: 'idle' as const, message: '', log: '' })
   const state: SiteRuntimeSnapshot = { workspaceRoot: '/work', sequence: 1, outputDir: 'dist', dependencies: 'unknown', install: run(), build: run(), preview: { ...run(), id: 'preview', state: 'running' } }
   const actions = new SiteAgentActions({
+    refreshTab: () => {},
     snapshot: () => state, startPreview: () => '', stopPreview: async () => {}, build: () => '', openPreview: async () => {},
     release: () => ({ version: 1, createdRepositories: [] }), connections: async () => ({ github: false, cloudflare: false }),
     prepare: async () => { throw new Error('unused') }, commit: async () => { throw new Error('unused') }, notify: () => {},
@@ -99,6 +111,7 @@ test('passes domain parameters and session validity to the shared domain service
   const state: SiteRuntimeSnapshot = { workspaceRoot: '/work', sequence: 1, outputDir: 'dist', dependencies: 'unknown', install: run(), build: run(), preview: run() }
   const calls: unknown[] = []
   const actions = new SiteAgentActions({
+    refreshTab: () => {},
     snapshot: () => state, startPreview: () => '', stopPreview: async () => {}, build: () => '', openPreview: async () => {},
     release: () => ({ version: 1, createdRepositories: [] }), connections: async () => ({ github: false, cloudflare: false }),
     prepare: async () => { throw new Error('unused') }, commit: async () => { throw new Error('unused') }, notify: () => {},
@@ -122,6 +135,7 @@ test('does not commit a failed build and reports uncertain commits for recovery'
     const events: boolean[] = []
     let commits = 0
     const actions = new SiteAgentActions({
+      refreshTab: () => {},
       snapshot: () => state, startPreview: () => '', stopPreview: async () => {}, build: () => '', openPreview: async () => {},
       release: () => ({ version: 1, createdRepositories: [], target, commitSha: 'old' }),
       connections: async () => ({ github: true, cloudflare: true }),

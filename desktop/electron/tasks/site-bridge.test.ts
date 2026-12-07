@@ -61,6 +61,11 @@ test('site bridge requires a single-use host ticket for the matching session and
       assert.equal(deleted.status, 200)
       assert.equal((deleted.body.value as { args: { domain_name: string } }).args.domain_name, 'www.example.com')
       assert.equal(executions, 5)
+      const refreshArgs: Record<string, unknown> = {}
+      await hook['tool.execute.before']({ sessionID: 's1', callID: 'refresh', tool: 'lead-store_site_refresh' }, { args: refreshArgs })
+      assert.equal((await post('site_execute', bridge.mcpKey, { ...refreshArgs, name: 'site_refresh' })).status, 200)
+      assert.equal((await post('site_execute', bridge.mcpKey, { ...refreshArgs, name: 'site_refresh' })).status, 400)
+      assert.equal(executions, 6)
       await hook['tool.execute.before']({ sessionID: 's1', callID: 'c5', tool: 'bash' }, { args: { command: 'pwd' } })
       assert.deepEqual(shellCalls, [{ sessionID: 's1', command: 'pwd', workdir: undefined }])
       await hook['tool.execute.before']({ sessionID: 's1', callID: 'c6', tool: 'read' }, { args: { filePath: '/tmp/selected file.png' } })
