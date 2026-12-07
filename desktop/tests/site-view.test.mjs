@@ -151,16 +151,27 @@ test('pending deployment and failed remote lookup do not offer another build', a
   assert.match(screen.heading(), /部署请求结果待确认/)
   assert.throws(() => screen.button('开始构建'))
 })
+test('Google SEO opens Search Console in a built-in user tab before authorization', async t => {
+  const destinations = []
+  const screen = await mount(t, {
+    openBuiltinBrowserTab: async () => ({ key: 'console-tab' }),
+    navigateBuiltinBrowser: async (key, url) => { destinations.push({ key, url }); return true },
+  })
+  await screen.click('Google SEO')
+  await screen.click('打开 Google Search Console')
+  assert.deepEqual(destinations, [{ key: 'console-tab', url: 'https://search.google.com/search-console' }])
+})
+
 test('can return to the same Search Console verification step after visiting publishing', async t => {
   const url = 'https://store.pages.dev/'
   const state = { version: 1, revision: 1, account: { email: 'site@example.com' }, addresses: [url],
     setup: { productionUrl: url, mode: 'new', localTag: 'ready', token: 'test', maps: [] } }
   const screen = await mount(t, { getSearchConsole: async () => ok(state), searchConsoleAction: async () => ok(state) })
-  await screen.click('Google 搜索')
+  await screen.click('Google SEO')
   screen.button('检查线上标签')
   await screen.click('去发布')
   assert.match(screen.heading(), /选择仓库和生产分支/)
-  await screen.click('Google 搜索')
+  await screen.click('Google SEO')
   screen.button('检查线上标签')
 })
 

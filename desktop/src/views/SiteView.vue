@@ -174,7 +174,7 @@ const tabs = [
   { id: 'workspace', label: '工作区', icon: 'app-window' },
   { id: 'publish', label: '发布管理', icon: 'share-2' },
   { id: 'domains', label: '自有域名', icon: 'globe' },
-  { id: 'search', label: 'Google 搜索', icon: 'search' },
+  { id: 'search', label: 'Google SEO', icon: 'search' },
 ] as const
 const tab = ref<typeof tabs[number]['id']>('workspace')
 const workspaceStep = ref(0)
@@ -942,7 +942,7 @@ onUnmounted(() => {
         <h3>站点管理</h3>
         <button @click="showPublishEntry"><strong>发布管理</strong><span>{{ releaseSteps[releaseStep] }}</span><Icon name="chevron-right" /></button>
         <button @click="selectTab('domains')"><strong>自有域名</strong><span>{{ release?.cloudflare?.project || '待关联 Pages' }}</span><Icon name="chevron-right" /></button>
-        <button @click="selectTab('search')"><strong>Google 搜索</strong><span>{{ searchProgress || '查看接入进度' }}</span><Icon name="chevron-right" /></button>
+        <button @click="selectTab('search')"><strong>Google SEO</strong><span>{{ searchProgress || '查看接入进度' }}</span><Icon name="chevron-right" /></button>
       </div>
     </SiteSteps>
 

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import SiteSteps from './SiteSteps.vue'
+import Icon from '../shared/Icon.vue'
+import { showToast } from '../../composables/useToast'
 import { coversProduction, readableProperty, type SearchAction, type SearchSnapshot } from '../../../shared/search-console'
 
 const props = defineProps<{ root: string; deploymentId?: string; publishing: boolean; agentBusy: boolean; sourceChanged: boolean }>()
@@ -11,6 +13,7 @@ const choice = ref('')
 const property = ref('')
 const map = ref('')
 const request = ref('')
+const openingConsole = ref(false)
 const error = ref('')
 let alive = true
 let removeChange: (() => void) | undefined
@@ -55,6 +58,21 @@ async function readState() {
     if (!result.ok) throw new Error(result.message)
     apply(result.value)
   } catch (err) { if (alive) error.value = err instanceof Error ? err.message : '读取接入进度失败。' }
+}
+
+async function openSearchConsole() {
+  if (openingConsole.value) return
+  openingConsole.value = true
+  try {
+    const browser = window.ftcs
+    if (!browser) throw new Error('内置浏览器暂不可用。')
+    const { key } = await browser.openBuiltinBrowserTab()
+    if (!await browser.navigateBuiltinBrowser(key, 'https://search.google.com/search-console')) {
+      throw new Error('浏览器标签页已关闭，请重新打开 Google Search Console。')
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : '无法打开 Google Search Console。', { tone: 'error' })
+  } finally { openingConsole.value = false }
 }
 
 async function act(action: SearchAction) {
@@ -131,6 +149,11 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
 
 <template>
   <section class="console" aria-label="Google Search Console">
+    <div class="console-actions">
+      <button type="button" class="secondary" :disabled="openingConsole" title="在 FTCS 内置浏览器中打开" @click="openSearchConsole">
+        <Icon name="app-window" />打开 Google Search Console
+      </button>
+    </div>
     <p v-if="!state && !error" role="status">正在读取搜索接入进度…</p>
     <p v-if="error || state?.error" role="alert">{{ error || state?.error }}</p>
     <button v-if="!state && error" class="secondary" @click="readState">重新加载</button>
@@ -200,6 +223,8 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
 </template>
 
 <style scoped>
+.console-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.console-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .detail { padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); color: var(--text); }
 h2 { font-size: 21px; margin: 10px 0 16px; }
 p, small { color: var(--text-secondary); overflow-wrap: anywhere; }
