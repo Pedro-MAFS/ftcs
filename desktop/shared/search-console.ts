@@ -44,6 +44,7 @@ export interface SearchSnapshot extends SearchState {
 }
 
 export type SearchAction =
+  | { kind: 'performance'; bindingId: string }
   | { kind: 'connect' | 'cancel' | 'disconnect' | 'refresh' | 'check' | 'verify' | 'maps' }
   | { kind: 'bind'; productionUrl: string; property: string }
   | { kind: 'prepare'; productionUrl: string }

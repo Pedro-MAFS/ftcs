@@ -1,5 +1,7 @@
 import type { SearchProperty } from '../../shared/search-console'
 
+import type { AnalyticsRequest, AnalyticsRow } from './performance'
+
 export class GoogleApiError extends Error {
   constructor(readonly status: number, readonly reason: string, message: string) { super(message) }
   get denied() { return this.status === 404 || this.status === 403 && ['forbidden', 'insufficientPermissions'].includes(this.reason) }
@@ -31,6 +33,10 @@ export class SearchGoogleApi {
     throw new Error('Google 返回了空响应，请重新检查。')
   }
 
+  async analytics(site: string, body: AnalyticsRequest): Promise<AnalyticsRow[]> {
+    const response = await this.request<{ rows?: AnalyticsRow[] }>(sites + '/' + encodeURIComponent(site) + '/searchAnalytics/query', 'POST', body)
+    return response.rows ?? []
+  }
   async properties() { return (await this.request<{ siteEntry?: SearchProperty[] }>(sites)).siteEntry ?? [] }
   property(site: string) { return this.request<SearchProperty>(sites + '/' + encodeURIComponent(site)) }
   add(site: string) { return this.request<void>(sites + '/' + encodeURIComponent(site), 'PUT') }

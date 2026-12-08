@@ -1063,7 +1063,7 @@ onUnmounted(() => {
         <p>默认 Pages 网址可独立使用，自有域名可随时添加。</p><button class="btn primary" @click="showPublishEntry">去发布管理</button>
       </section>
     </div>
-    <SiteSearchConsole v-if="site" v-show="tab === 'search'" :key="site.workspaceRoot" :root="site.workspaceRoot"
+    <SiteSearchConsole :active="tab === 'search'" v-if="site" v-show="tab === 'search'" :key="site.workspaceRoot" :root="site.workspaceRoot"
       :deployment-id="currentOnline ? deployment?.deploymentId : undefined" :publishing="publishingBlocked"
       :source-changed="source?.state === 'changed'" :agent-busy="agentBusy" @progress="searchProgress = $event" @publish="showPublishEntry" @edit="editWithAgent" @add-tag="addVerificationTag" />
   </div>

@@ -1156,6 +1156,10 @@ function registerIpcHandlers(): void {
     checkWorkspaceSender(event)
     return releaseAction(() => searchConsole.snapshot(currentSiteWorkspace(root)))
   })
+  ipcMain.handle(IPC.SEARCH_PERFORMANCE_GET, (event, root, bindingId) => {
+    checkWorkspaceSender(event)
+    return releaseAction(() => searchConsole.performance(currentSiteWorkspace(root), bindingId))
+  })
   ipcMain.handle(IPC.SEARCH_CONSOLE_ACTION, async (event, root, revision, action) => {
     checkWorkspaceSender(event)
     const workspace = currentSiteWorkspace(root)

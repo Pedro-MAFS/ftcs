@@ -146,6 +146,7 @@ const api = {
     return () => ipcRenderer.removeListener(IPC.SITE_SOURCE_EVENT, listener)
   },
   getSiteRelease: (root: string): Promise<{ ok: true; value: ReleaseRecord } | { ok: false; message: string }> => ipcRenderer.invoke(IPC.SITE_RELEASE_GET, root),
+  getSearchPerformance: (root: string, bindingId: string) => ipcRenderer.invoke(IPC.SEARCH_PERFORMANCE_GET, root, bindingId),
   getSearchConsole: (root: string) => ipcRenderer.invoke(IPC.SEARCH_CONSOLE_GET, root),
   searchConsoleAction: (root: string, revision: number, action: SearchAction) => ipcRenderer.invoke(IPC.SEARCH_CONSOLE_ACTION, root, revision, action),
   onSearchConsoleChanged: (callback: (value: { root: string }) => void) => {

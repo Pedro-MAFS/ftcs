@@ -226,3 +226,40 @@ test('domain lookup errors remain actionable without reporting an empty list', a
   await screen.click('刷新列表')
   assert.match(panel.textContent, /尚未添加自有域名/)
 })
+
+test('Google SEO opens the saved report and only requests new search data on explicit sync', async t => {
+  const url = 'https://store.pages.dev/'
+  let state = { version: 1, revision: 1, account: { email: 'site@example.com' }, addresses: [url],
+    binding: { id: 'current', productionUrl: url, siteUrl: url },
+    setup: { productionUrl: url, mode: 'existing', submittedAt: '2026-12-01' } }
+  const metrics = { clicks: 3, impressions: 30, ctr: 0.1, position: 4.5 }
+  const row = { id: 'p0', key: url + 'catalog', current: metrics, previous: null,
+    queries: [{ id: 'q0', key: 'trade catalog', current: metrics, previous: null }] }
+  let syncs = 0
+  const screen = await mount(t, {
+    getSearchConsole: async () => ok(state),
+    searchConsoleAction: async (_, revision, action) => {
+      if (action.kind === 'performance') { assert.equal(action.bindingId, 'current'); syncs++ }
+      state = { ...state, revision: revision + 1 }
+      return ok(state)
+    },
+    getSearchPerformance: async () => ok(syncs ? { latest: { status: 'empty' }, report: {
+      id: 'sample', periods: [{ startDate: '2026-11-01', endDate: '2026-11-28' }, { startDate: '2026-10-04', endDate: '2026-10-31' }],
+      days: [], pages: syncs > 1 ? [row] : [], syncedAt: '2026-12-01',
+    } } : { latest: null, report: null }),
+  })
+  await screen.click('Google SEO')
+  assert.equal(syncs, 0)
+  await screen.click('同步搜索数据')
+  assert.equal(syncs, 1)
+  assert.match(screen.dom.window.document.querySelector('.performance').textContent, /暂未返回已定稿/)
+  await screen.click('接入设置')
+  screen.button('提交地图')
+  await screen.click('搜索表现')
+  assert.equal(syncs, 1)
+  await screen.click('同步搜索数据')
+  await screen.click(row.key)
+  assert.match(screen.dom.window.document.querySelector('.performance table').textContent, /trade catalog/)
+  await screen.click('返回着陆页')
+  screen.button(row.key)
+})

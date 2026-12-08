@@ -6,8 +6,9 @@ import { atomic } from '../mailbox/storage'
 import type { SearchCredentials } from './credentials'
 import { GoogleApiError, type SearchGoogleApi } from './google'
 import { checkSitemap, containsTag, mapsFromRobots, prepareHome, readPublicSite, siteUrl, verificationToken } from './site-content'
+import { fetchPerformance, savedPerformance, saveFailure, saveReport } from './performance'
 
-type Api = Pick<SearchGoogleApi, 'properties' | 'property' | 'add' | 'tag' | 'verify' | 'maps' | 'submit'>
+type Api = Pick<SearchGoogleApi, 'properties' | 'property' | 'add' | 'tag' | 'verify' | 'maps' | 'submit' | 'analytics'>
 type CredentialAccess = Pick<SearchCredentials, 'authorize' | 'save' | 'clear'> & {
   api(root: string, account: Account, signal: AbortSignal): Promise<Api>
 }
@@ -91,7 +92,7 @@ export class SearchConsoleService {
 
   async run(root: string, revision: number, action: SearchAction): Promise<SearchSnapshot> {
     this.ensureRoot(root)
-    if (!action || !['cancel', 'connect', 'disconnect', 'refresh', 'prepare', 'bind', 'check', 'verify', 'maps', 'submit'].includes(action.kind))
+    if (!action || !['cancel', 'connect', 'disconnect', 'refresh', 'prepare', 'bind', 'check', 'verify', 'maps', 'submit', 'performance'].includes(action.kind))
       throw new Error('未知的接入操作。')
     const active = this.running.get(root)
     if (action.kind === 'cancel') {
@@ -102,8 +103,10 @@ export class SearchConsoleService {
     if (active) throw new Error('接入操作正在执行，请稍候。')
     const state = read(root)
     if (state.revision !== revision) throw new Error('接入状态已更新，请刷新后重试。')
+    if (action.kind === 'performance' && (!state.binding || state.binding.id !== action.bindingId)) throw new Error('站点绑定已变化，请刷新。')
     const controller = new AbortController()
     const signal = controller.signal
+    const apiSignal = action.kind === 'performance' ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : signal
     this.running.set(root, { kind: action.kind, controller })
     const guard = () => {
       this.ensureRoot(root)
@@ -153,9 +156,16 @@ export class SearchConsoleService {
           }
           if ((this.retryAfter.get(root) ?? 0) > Date.now()) throw new Error('Google 请求已达限额，请稍后重试。')
           checkingSavedGrant = true
-          const api = await this.credentials.api(root, state.account, signal)
+          const api = await this.credentials.api(root, state.account, apiSignal)
           guard()
-          await this.apply(root, state, state.account, action, api, signal, guard, save)
+          if (action.kind === 'performance' && state.binding) {
+            const property = await api.property(state.binding.siteUrl)
+            if (property.siteUrl !== state.binding.siteUrl || !readableProperty(property)) throw new Error('账号已无权读取该站点。')
+            const report = await fetchPerformance(state.binding, api)
+            apiSignal.throwIfAborted()
+            guard()
+            saveReport(root, report)
+          } else await this.apply(root, state, state.account, action, api, signal, guard, save)
           save()
         }
       }
@@ -165,10 +175,17 @@ export class SearchConsoleService {
         if (checkingSavedGrant && ((error as { code?: string }).code === 'SEARCH_REAUTH' || error instanceof GoogleApiError && error.status === 401)) state.reauth = true
         if (error instanceof GoogleApiError && (error.status === 429 || /limit|quota/i.test(error.reason))) this.retryAfter.set(root, Date.now() + 60000)
         state.error = error instanceof Error ? error.message : 'Search Console 操作失败，请重试。'
+        if (action.kind === 'performance' && state.binding) saveFailure(root, state.binding, state.error)
         save()
       }
     } finally { this.running.delete(root) }
     return this.snapshot(root)
+  }
+
+  performance(root: string, id: string) {
+    const state = this.snapshot(root)
+    if (!state.binding || state.binding.id !== id || state.reauth || !state.addresses.includes(state.binding.productionUrl)) throw new Error('当前站点绑定不可用。')
+    return savedPerformance(root, state.binding)
   }
 
   private async apply(root: string, state: SearchState, account: Account, action: SearchAction, api: Api,

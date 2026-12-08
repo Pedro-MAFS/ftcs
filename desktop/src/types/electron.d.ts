@@ -970,6 +970,7 @@ declare global {
       getSiteSource: (root: string) => Promise<SiteSourceSnapshot>
       onSiteSource: (callback: (snapshot: SiteSourceSnapshot) => void) => () => void
       getSiteRelease: (root: string) => Promise<SiteResult<SiteRelease>>
+      getSearchPerformance: (root: string, bindingId: string) => Promise<SiteResult<import('../../shared/search-performance').SavedPerformance>>
       getSearchConsole: (root: string) => Promise<SiteResult<SearchSnapshot>>
       searchConsoleAction: (root: string, revision: number, action: SearchAction) => Promise<SiteResult<SearchSnapshot>>
       onSearchConsoleChanged: (callback: (value: { root: string }) => void) => () => void

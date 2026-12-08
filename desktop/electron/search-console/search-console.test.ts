@@ -60,6 +60,7 @@ function fixture(t: TestContext) {
   const properties = new Map<string, string>()
   const maps = new Set<string>()
   const api = {
+    analytics: async (_site: string, _body: import('./performance').AnalyticsRequest): Promise<import('./performance').AnalyticsRow[]> => [],
     properties: async () => [...properties].map(([siteUrl, permissionLevel]) => ({ siteUrl, permissionLevel })),
     property: async (siteUrl: string): Promise<SearchProperty> => {
       if (!properties.has(siteUrl)) throw new GoogleApiError(404, 'notFound', 'missing')
@@ -260,4 +261,59 @@ test('Search Console 申请两项业务权限并核对授权返回的 scopes 和
   allowed = [config.scopes[0]]
   await assert.rejects(authorizeGoogle(config, open, signal), { code: 'SEARCH_REAUTH' })
   await assert.rejects(authorizeGoogle({ ...config, clientId: '' }, open, signal), /尚未配置/)
+})
+
+test('搜索表现只在手动同步时获取，按正式网址和两期过滤，失败仍可读取上次快照', async t => {
+  const f = fixture(t)
+  const domain = 'sc-domain:example.com'
+  const page = site + 'catalog'
+  const metrics = { clicks: 2, impressions: 25, ctr: 0.08, position: 5 }
+  const requests: import('./performance').AnalyticsRequest[] = []
+  f.api.analytics = async (resource, query) => {
+    assert.equal(resource, domain)
+    requests.push(query)
+    const filter = query.dimensionFilterGroups[0].filters[0]
+    if (query.dimensions[0] === 'query') {
+      assert.equal(filter.operator, 'equals')
+      assert.equal(filter.expression, page)
+      return [{ keys: ['catalog'], ...metrics }]
+    }
+    assert.equal(filter.operator, 'includingRegex')
+    assert.ok(new RegExp(filter.expression).test(page))
+    assert.ok(!new RegExp(filter.expression).test('https://shopXexample.com/catalog'))
+    if (query.dimensions[0] === 'date') return [{ keys: [query.startDate], ...metrics }]
+    if (query.dimensions[0] === 'page') return [{ keys: [page], ...metrics }]
+    return [metrics]
+  }
+  f.properties.set(domain, 'siteFullUser')
+  await f.run({ kind: 'connect' })
+  const state = await f.run({ kind: 'bind', property: domain, productionUrl: site })
+  const id = state.binding!.id
+  const cached = () => f.service.performance(f.root, id)
+  assert.deepEqual(cached(), { latest: null, report: null })
+  assert.equal(requests.length, 0)
+  const sync = () => f.run({ kind: 'performance', bindingId: id })
+  assert.equal((await sync()).error, undefined)
+  assert.equal(requests.length, 8)
+  const { latest, report } = cached()
+  assert.equal(latest?.status, 'ready')
+  assert.deepEqual(report!.pages[0].queries![0].previous, metrics)
+  const [current, previous] = report!.periods
+  const daysBetween = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 86400000
+  assert.equal(daysBetween(current.endDate, current.startDate), 27)
+  assert.equal(daysBetween(current.startDate, previous.endDate), 1)
+  assert.equal(report!.days.length, 2)
+  f.restart()
+  await f.run({ kind: 'refresh' })
+  assert.deepEqual(cached().report, report)
+  f.api.analytics = async () => { throw new Error('离线') }
+  assert.equal((await sync()).error, '离线')
+  assert.equal(cached().latest?.status, 'failed')
+  assert.equal(cached().report?.id, report!.id)
+  f.api.analytics = async () => []
+  await sync()
+  assert.equal(cached().latest?.status, 'empty')
+  assert.equal(cached().report?.latestDataDay, null)
+  await f.run({ kind: 'disconnect' })
+  assert.throws(cached, /绑定不可用/)
 })

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import SiteSearchPerformance from './SiteSearchPerformance.vue'
 import SiteSteps from './SiteSteps.vue'
 import Icon from '../shared/Icon.vue'
 import { showToast } from '../../composables/useToast'
 import { coversProduction, readableProperty, type SearchAction, type SearchSnapshot } from '../../../shared/search-console'
 
-const props = defineProps<{ root: string; deploymentId?: string; publishing: boolean; agentBusy: boolean; sourceChanged: boolean }>()
+const props = defineProps<{ root: string; active: boolean; deploymentId?: string; publishing: boolean; agentBusy: boolean; sourceChanged: boolean }>()
 const emit = defineEmits<{ publish: []; progress: [status: string]; edit: [prompt: string]; addTag: [url: string, tag: string] }>()
 const state = ref<SearchSnapshot>()
 const selected = ref(1)
@@ -27,6 +28,13 @@ const verificationTag = computed(() => {
 const authed = computed(() => !!state.value?.account && !state.value.reauth)
 const validSite = computed(() => !!state.value?.setup && state.value.addresses.includes(state.value.setup.productionUrl))
 const bound = computed(() => !!state.value?.binding && validSite.value && authed.value)
+const panel = ref<'performance' | 'settings'>('settings')
+watch(() => bound.value && state.value?.binding?.id, id => {
+  panel.value = id && state.value?.setup?.submittedAt ? 'performance' : 'settings'
+})
+function syncPerformance() {
+  if (state.value?.binding) void act({ kind: 'performance', bindingId: state.value.binding.id })
+}
 const current = computed(() => {
   if (!authed.value) return 1
   if (!validSite.value || !state.value?.setup) return 2
@@ -150,6 +158,10 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
 <template>
   <section class="console" aria-label="Google Search Console">
     <div class="console-actions">
+      <div v-if="bound" class="sections" aria-label="Google SEO 视图">
+        <button class="secondary" :aria-pressed="panel === 'performance'" @click="panel = 'performance'">搜索表现</button>
+        <button class="secondary" :aria-pressed="panel === 'settings'" @click="panel = 'settings'">接入设置</button>
+      </div>
       <button type="button" class="secondary" :disabled="openingConsole" title="在 FTCS 内置浏览器中打开" @click="openSearchConsole">
         <Icon name="app-window" />打开 Google Search Console
       </button>
@@ -157,7 +169,9 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
     <p v-if="!state && !error" role="status">正在读取搜索接入进度…</p>
     <p v-if="error || state?.error" role="alert">{{ error || state?.error }}</p>
     <button v-if="!state && error" class="secondary" @click="readState">重新加载</button>
-    <SiteSteps v-if="state" label="接入进度" :steps="names" :statuses="statuses" :selected="selected - 1" @select="selected = $event + 1">
+    <SiteSearchPerformance v-if="active && panel === 'performance' && bound && state?.binding" :key="state.binding.id"
+      :root="root" :binding="state.binding" :revision="state.revision" :busy="!!busy" :syncing="busy === 'performance'" @sync="syncPerformance" />
+    <SiteSteps v-if="state && (!bound || panel === 'settings')" label="接入进度" :steps="names" :statuses="statuses" :selected="selected - 1" @select="selected = $event + 1">
       <div class="detail" :aria-busy="!!busy">
         <small>Google Search Console · {{ statuses[selected - 1] }}</small>
         <h2>{{ heading }}</h2>
@@ -223,8 +237,10 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
 </template>
 
 <style scoped>
-.console-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.console-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .console-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.sections { display: flex; gap: 4px; margin-right: auto; }
+.sections [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .detail { padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); color: var(--text); }
 h2 { font-size: 21px; margin: 10px 0 16px; }
 p, small { color: var(--text-secondary); overflow-wrap: anywhere; }

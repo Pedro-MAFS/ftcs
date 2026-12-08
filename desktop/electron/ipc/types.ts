@@ -155,6 +155,7 @@ export const IPC = {
   SITE_PAGES_STATUS: 'site:pages-status',
   SITE_PAGES_DEPLOY: 'site:pages-deploy',
   SITE_PAGES_CLEAR_DEPLOYMENT: 'site:pages-clear-deployment',
+  SEARCH_PERFORMANCE_GET: 'site:search-performance-get',
   SEARCH_CONSOLE_GET: 'site:search-console-get',
   SEARCH_CONSOLE_ACTION: 'site:search-console-action',
   SEARCH_CONSOLE_EVENT: 'site:search-console-changed',
