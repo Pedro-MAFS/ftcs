@@ -13,6 +13,10 @@ export const pendingRelease = shallowRef<{
   root: string; commit: Extract<DailyDestination, { kind: 'site_commit' }>
 }>()
 
+export const pendingSeo = shallowRef<{
+  ref: DailyItemRef; target: Extract<DailyDestination, { kind: 'website_seo' }>
+}>()
+
 let navigationSequence = 0
 
 export function useDailySuggestionNavigation() {
@@ -25,6 +29,13 @@ export function useDailySuggestionNavigation() {
     const valid = (product = productBefore) => current() && request === navigationSequence && activeProductId.value === product
     const target = await window.ftcs!.resolveDailySuggestionTarget(row)
     if (!valid()) return
+    if (target.kind === 'website_seo') {
+      pendingRelease.value = undefined
+      pendingSeo.value = { ref: row, target }
+      await tabs.openPageTab('site')
+      return
+    }
+    if (target.kind === 'website' || target.kind === 'site_commit') pendingSeo.value = undefined
     if (target.kind === 'library') await tabs.openPageTab('input')
     else if (target.kind === 'mailbox') await tabs.openPageTab('mailbox')
     else if (target.kind === 'website') {

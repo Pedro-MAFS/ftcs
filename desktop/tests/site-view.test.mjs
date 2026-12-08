@@ -17,7 +17,15 @@ before(async () => {
     plugins: [vue(), { name: 'site-view-test',
       resolveId(id) { if (id === entry) return id },
       load(id) {
-        if (id === entry) return "import { createApp } from 'vue'; import Site from './src/views/SiteView.vue'; createApp(Site).mount('#app')"
+        if (id === entry) return `
+          import { createApp } from 'vue'
+          import Site from './src/views/SiteView.vue'
+          import { pendingSeo } from './src/components/workflow/daily-navigation'
+          import { useWorkspace } from './src/composables/useWorkspace'
+          window.testDraft = useWorkspace().agentPrompt
+          window.showSeo = ctx => { pendingSeo.value = ctx }
+          createApp(Site).mount('#app')
+        `
       },
     }],
     build: { write: false, lib: { entry, formats: ['iife'], name: 'SiteTest' } },
@@ -262,4 +270,32 @@ test('Google SEO opens the saved report and only requests new search data on exp
   assert.match(screen.dom.window.document.querySelector('.performance table').textContent, /trade catalog/)
   await screen.click('返回着陆页')
   screen.button(row.key)
+})
+
+test('an SEO suggestion preserves the editable request until confirmation and previews its target page', async t => {
+  const root = '/workspace'
+  const preview = { id: 'run-id', state: 'running', url: 'http://127.0.0.1:5173/', message: '', log: '' }
+  const idle = { id: '', state: 'idle', message: '', log: '' }
+  const target = { kind: 'website_seo', binding_id: 'binding', page_url: 'https://shop.example/catalog/',
+    title: '完善目录规格', basis: '买家搜索规格', prompt: '请完善目录规格' }
+  const sent = [], opened = []
+  const screen = await mount(t, {
+    getSiteRuntime: () => ({ workspaceRoot: root, sequence: 1, preview, build: idle, install: idle }),
+    resolveDailySuggestionTarget: async () => target,
+    sendAgentMessage: async text => { sent.push(text); return { ok: true, accepted: true } },
+    openSitePreview: async (...args) => { opened.push(args); return { ok: true } },
+  })
+  screen.dom.window.showSeo({ ref: { workspaceContext: { root } }, target })
+  await tick()
+  const field = screen.dom.window.document.querySelector('.seo-advice textarea')
+  assert.equal(field.value, target.prompt)
+  screen.dom.window.testDraft.value = '未发送的草稿'
+  field.value += '，补充尺寸'
+  field.dispatchEvent(new screen.dom.window.Event('input', { bubbles: true }))
+  assert.deepEqual(sent, [])
+  await screen.click('开始修改')
+  assert.deepEqual(sent, [field.value])
+  assert.equal(screen.dom.window.testDraft.value, '未发送的草稿')
+  await screen.click('打开预览')
+  assert.deepEqual(opened, [[root, preview.id, target.page_url]])
 })

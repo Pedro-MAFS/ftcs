@@ -335,7 +335,8 @@ test('drafts, R1 exploration and site commits use their actual product, slot, ro
 test('a workspace run requires begin, the owner session, and a save before done', async (t) => {
   const { root, item } = fixture(t)
   const records: TaskRecord[] = []
-  const runner = new DailySuggestionRunner(() => root, new TaskLifecycle((r) => records.push(r)))
+  const runner = new DailySuggestionRunner(() => root, new TaskLifecycle((r) => records.push(r)), undefined, undefined,
+    async () => { throw new Error('Google 超时') })
   let unlock!: () => void
   let entered!: (value: Begin) => void
   const started = new Promise<Begin>((ok) => {
@@ -363,6 +364,8 @@ test('a workspace run requires begin, the owner session, and a save before done'
   assert.throws(() => runner.guard('daily', 'edit', {}))
   assert.throws(() => runner.guard('daily', 'read', { filePath: 'data/mail/workspace.json' }))
   const task = await runner.begin('daily', request)
+  assert.ok('prepared' in task && task.prepared)
+  assert.deepEqual(task.prepared.seo, { status: 'unavailable', reason: 'Google 超时' })
   const done = { task_id: task.task_id, outcome: 'succeeded' as const, message: '完成' }
   assert.throws(() => runner.done('daily', done), /先保存/)
   const ctx = {
@@ -371,11 +374,14 @@ test('a workspace run requires begin, the owner session, and a save before done'
     taskID: task.task_id,
     tool: 'lead-store_daily_suggestions_save',
   }
-  const input = { task_id: task.task_id, outcome: 'has_items', items: [item] }
+  const unsupportedSeo = { action: 'optimize_site_seo', target: { kind: 'website_seo', binding_id: randomUUID(), page_url: 'https://example.com/' },
+    evidence: [{ use_target: true }], title: '调整首页', basis: '搜索表现不可用' }
+  const input = { task_id: task.task_id, outcome: 'has_items', items: [unsupportedSeo, item] }
   await assert.rejects(runner.save({ ...ctx, sessionID: 'chat' }, input))
   await assert.rejects(runner.save(ctx, { ...input, task_id: randomUUID() }))
   await runner.save(ctx, input)
   const ready = runner.today()!
+  assert.deepEqual(ready.items.map(i => i.action), ['reply_to_mail'])
   const ref = { workspaceContext: { root, generation: 1 }, date: ready.date, attemptId: ready.generation.attempt_id, itemId: ready.items[0].id }
   await saveFeedback(root, ref, { state: 'done' }, () => {})
   await runner.save(ctx, input)
@@ -479,4 +485,34 @@ test('changing the schedule withdraws only an automatic request still waiting to
   assert.equal(runner.today()?.generation.attempt_id, second.generation.attempt_id)
   await runner.stop('取消')
   assert.equal((await manual).ok, false)
+})
+
+test('SEO 建议只接受本轮快照内目标页面的证据，旧清单按原始快照打开', async t => {
+  const { root, write } = fixture(t)
+  const site = 'https://shop.example/', page = site + 'catalog/'
+  const binding = randomUUID(), snapshot = randomUUID()
+  const state = { version: 1, revision: 1, account: { id: 'a', sub: 'a' }, setup: { productionUrl: site, property: site },
+    binding: { id: binding, productionUrl: site, siteUrl: site, sub: 'a' } }
+  const period = { startDate: '2026-11-01', endDate: '2026-11-28', total: null }
+  const seo = { status: 'ready' as const, binding_id: binding, snapshot_id: snapshot, snapshot_path: '', periods: [period, period], pages: [] }
+  write('.ftcs/search-console.json', state)
+  write('data/seo/' + binding + '/snapshots/' + snapshot + '.json', { version: 1, id: snapshot, bindingId: binding,
+    productionUrl: site, property: site, periods: seo.periods, days: [], pages: [{ id: 'p1', key: page, queries: [
+      { id: 'p1-q0', key: 'trade catalog', current: { clicks: 1, impressions: 10, ctr: 0.1, position: 3 }, previous: null }] }] })
+  const target = { kind: 'website_seo' as const, binding_id: binding, page_url: page }
+  const evidence = { kind: 'search_performance' as const, binding_id: binding, snapshot_id: snapshot, row_id: 'p1-q0' }
+  const item = { action: 'optimize_site_seo' as const, title: '补充规格', basis: '客户搜索规格', target, evidence: [{ ref: evidence }] }
+  const attempt = new SuggestionAttempt(root, localDay())
+  attempt.begin()
+  const submit = (row: typeof item, prepared = seo) => attempt.submit({ task_id: attempt.id, outcome: 'has_items', items: [row] }, () => {}, prepared)
+  await assert.rejects(submit(item, { ...seo, snapshot_id: randomUUID() }), /本轮/)
+  await assert.rejects(submit({ ...item, target: { ...target, page_url: site + 'other' } }), /目标页面/)
+  await assert.rejects(submit({ ...item, evidence: [] }))
+  await submit(item)
+  const destination = await resolveDestination(root, attempt.current().items[0])
+  assert.ok(destination.kind === 'website_seo' && destination.prompt.includes('trade catalog') && destination.prompt.includes(page))
+  assert.throws(() => checkSuggestionRead(root, 'read', { filePath: 'data/seo/' + randomUUID() }, binding))
+  assert.deepEqual(checkSuggestionRead(root, 'glob', { path: '.' }, binding).seo, { active: binding, directory: 'data/seo' })
+  write('.ftcs/search-console.json', { ...state, reauth: true })
+  await assert.rejects(resolveDestination(root, item), /绑定已变化/)
 })

@@ -66,7 +66,7 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
         const identity: ToolIdentity = { sessionID, callID, tool }
         if (req.url === '/guard') {
           const guard = receiver().guardSuggestionTool?.(identity, body.args ?? {}, body.restricted === true)
-          if (guard?.scope && body.scopeVersion !== 1) throw new Error('请重启 FTCS 以同步工作区读取规则')
+          if (guard?.scope && body.scopeVersion !== 2) throw new Error('请重启 FTCS 以同步工作区读取规则')
           return reply(200, guard ?? { restricted: false })
         }
         if (tool === 'bash' || tool === 'shell') {

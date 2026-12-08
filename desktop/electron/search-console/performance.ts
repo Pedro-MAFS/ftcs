@@ -17,7 +17,7 @@ export interface AnalyticsRequest extends Period {
   rowLimit: number
 }
 
-function periods(now: Date): Period[] {
+export function periods(now: Date): Period[] {
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
   const offset = (n: number) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10)
   return [{ startDate: offset(-30), endDate: offset(-3) }, { startDate: offset(-58), endDate: offset(-31) }]
@@ -96,15 +96,20 @@ function latestIndex(root: string, id: string) {
   const file = reportFile(root, id)
   return fs.existsSync(file) ? read<PerformanceIndex>(file) : null
 }
+export function readSnapshot(root: string, binding: SearchBinding, snapshotId: string): PerformanceReport {
+  const report = read<PerformanceReport>(reportFile(root, binding.id, snapshotId))
+  if (report.id !== snapshotId || report.bindingId !== binding.id || report.productionUrl !== binding.productionUrl || report.property !== binding.siteUrl)
+    throw new Error('搜索表现数据与当前绑定不符。')
+  if (report.version !== 1 || !Array.isArray(report.periods) || report.periods.length !== 2 || !Array.isArray(report.days) || !Array.isArray(report.pages)) throw new Error('搜索表现快照格式无效，请重新同步。')
+  return report
+}
 export function savedPerformance(root: string, binding: SearchBinding): SavedPerformance {
   const latest = latestIndex(root, binding.id)
-  const report = latest?.snapshotId ? read<PerformanceReport>(reportFile(root, binding.id, latest.snapshotId)) : null
-  if (report && (report.bindingId !== binding.id || report.productionUrl !== binding.productionUrl || report.property !== binding.siteUrl)) throw new Error('搜索表现数据与当前绑定不符。')
-  if (report && (report.version !== 1 || !Array.isArray(report.periods) || report.periods.length !== 2 || !Array.isArray(report.days) || !Array.isArray(report.pages))) throw new Error('搜索表现快照格式无效，请重新同步。')
+  const report = latest?.snapshotId ? readSnapshot(root, binding, latest.snapshotId) : null
   return { latest, report }
 }
 export function saveReport(root: string, report: PerformanceReport) {
-  atomic(reportFile(root, report.bindingId, report.id), JSON.stringify(report))
+  atomic(reportFile(root, report.bindingId, report.id), JSON.stringify(report, null, 2))
   const latest: PerformanceIndex = { version: 1, property: report.property, productionUrl: report.productionUrl, latestDataDay: report.latestDataDay, attemptedAt: report.syncedAt, snapshotId: report.id, lastSuccessAt: report.syncedAt,
     status: report.pages.some(page => page.queryNotice && !page.queries) ? 'partial' : report.days.length || report.pages.length || report.periods.some(p => p.total) ? 'ready' : 'empty' }
   atomic(reportFile(root, report.bindingId), JSON.stringify(latest))

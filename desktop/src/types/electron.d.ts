@@ -935,7 +935,7 @@ declare global {
       installSiteDependencies: (root: string, reinstall: boolean, thenPreview: boolean) => Promise<{ ok: boolean; message?: string }>
       startSitePreview: (root: string) => Promise<{ ok: boolean; message?: string }>
       setSitePreviewAddress: (root: string, id: string, url: string) => Promise<{ ok: boolean; message?: string }>
-      openSitePreview: (root: string, id: string) => Promise<{ ok: boolean; message?: string }>
+      openSitePreview: (root: string, id: string, pageUrl?: string) => Promise<{ ok: boolean; message?: string }>
       buildSite: (root: string) => Promise<{ ok: boolean; message?: string }>
       setSiteOutput: (root: string, output: string) => Promise<{ ok: boolean; message?: string }>
       cancelSiteRun: (root: string, kind: 'install' | 'preview' | 'build', id: string) => Promise<{ ok: boolean; message?: string }>

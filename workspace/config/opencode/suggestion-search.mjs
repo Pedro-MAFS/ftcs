@@ -20,13 +20,13 @@ export async function searchSuggestionFiles(tool, args, scope) {
   // user's file selection independent from that directory traversal rule.
   if (!glob || glob.startsWith('!')) flags.push('--glob=**/*')
   if (glob) flags.push('--glob=' + glob)
-  if (scope.accounts) {
+  for (const group of [scope.accounts, scope.seo].filter(Boolean)) {
     // Keep both account rules in the same ripgrep glob group so their order
     // applies. The managed directory can vary in case, but the ID must match.
-    const dir = scope.accounts.directory.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
+    const dir = group.directory.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
     const prefix = dir ? '/' + dir + '/' : '/'
     flags.push('--glob=!' + prefix + '*')
-    if (scope.accounts.active) flags.push('--glob=' + prefix + scope.accounts.active)
+    if (group.active) flags.push('--glob=' + prefix + group.active)
   }
   for (const name of scope.exclude) flags.push('--iglob=!**/' + name)
   if (tool === 'glob') flags.push('--files', '--', '.')

@@ -734,6 +734,7 @@ export interface AgentRunHooks {
   lifecycle?: boolean
   onAvailabilityChange?: () => void
   onSuggestionsChange?: () => void
+  prepareSeo?: (root: string, signal: AbortSignal) => Promise<import('../../shared/search-performance').PreparedSeo>
   onDailyTask?: (record: TaskRecord) => void
   refreshPlaces?: () => Promise<void>
   reloadRuntime?: () => Promise<void>
@@ -856,7 +857,7 @@ export class AgentRunController {
   })
 
   private readonly suggestions = new DailySuggestionRunner(getWorkspaceRoot, this.lifecycle,
-    () => this.hooks.onSuggestionsChange?.(), task => this.hooks.onDailyTask?.(task))
+    () => this.hooks.onSuggestionsChange?.(), task => this.hooks.onDailyTask?.(task), (root, signal) => this.hooks.prepareSeo?.(root, signal) ?? Promise.resolve({ status: 'unbound' }))
   getDailySuggestions() { return this.suggestions.today() ?? null }
 
   isAgentOccupied() {

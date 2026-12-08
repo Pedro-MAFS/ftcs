@@ -11,6 +11,7 @@ const pageNames = {
   lead: '线索库',
   explore: '获客探索',
   website: '独立站',
+  website_seo: '独立站',
 } satisfies Record<DailyList['items'][number]['target']['kind'], string>
 </script>
 

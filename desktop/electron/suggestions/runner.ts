@@ -1,3 +1,4 @@
+import type { PreparedSeo } from '../../shared/search-performance'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -22,6 +23,7 @@ interface Run extends Pending {
   client: OpencodeClient
   abort: AbortController
   request: Begin
+  seo?: PreparedSeo
   session?: string
   startupFinished?: boolean
 }
@@ -34,6 +36,7 @@ export class DailySuggestionRunner {
     private readonly lifecycle: TaskLifecycle,
     private readonly changed: () => void = () => {},
     private readonly recordStartup?: (task: TaskRecord) => void,
+    private readonly prepareSeo?: (root: string, signal: AbortSignal) => Promise<PreparedSeo>,
   ) {}
   get currentDay() {
     return this.run?.attempt.root === this.getRoot() ? this.run.attempt.day : undefined
@@ -186,7 +189,7 @@ export class DailySuggestionRunner {
     if (['glob', 'grep', 'read'].includes(tool)) {
       if (this.lifecycle.current?.session_id !== session || this.lifecycle.current.state !== 'running')
         throw new Error('请先开始建议任务')
-      return checkSuggestionRead(run.attempt.root, tool, args)
+      return checkSuggestionRead(run.attempt.root, tool, args, run.seo && 'binding_id' in run.seo ? run.seo.binding_id : undefined)
     }
   }
 
@@ -200,7 +203,7 @@ export class DailySuggestionRunner {
       Object.keys(input.parameters).length
     )
       throw new Error('建议任务启动参数不匹配')
-    return this.lifecycle.begin(session, 'button', input, async () => run.attempt.begin(), run.attempt.id)
+    return this.lifecycle.begin(session, 'button', input, async () => ({ ...run.attempt.begin(), seo: run.seo }), run.attempt.id)
   }
 
   authorize(ctx: ToolIdentity, args: Record<string, unknown>) {
@@ -223,7 +226,7 @@ export class DailySuggestionRunner {
     const guard = () => {
       if (!ctx.taskID || this.authorize(ctx, input) !== ctx.taskID) throw new Error('建议任务已结束')
     }
-    const receipt = await run.attempt.submit(input, guard)
+    const receipt = await run.attempt.submit(input, guard, run.seo)
     // A ready list can now receive user feedback, even while the session is closing.
     run.release()
     this.changed()
@@ -282,6 +285,13 @@ export class DailySuggestionRunner {
   private async execute(run: Run): Promise<SuggestionResult> {
     let reason = '建议会话结束时尚未保存清单'
     try {
+      try {
+        run.seo = await this.prepareSeo?.(run.attempt.root, AbortSignal.any([run.abort.signal, AbortSignal.timeout(32000)]))
+      } catch (error) {
+        run.seo = { status: 'unavailable', reason: error instanceof Error ? error.message : '搜索表现暂不可用' }
+      }
+      run.abort.signal.throwIfAborted()
+      if (run.attempt.root !== this.getRoot()) throw new Error('工作区已变更')
       const created = await run.client.session.create(
         {
           title: '生成今日工作建议',

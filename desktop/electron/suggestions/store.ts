@@ -236,7 +236,7 @@ export class SuggestionAttempt {
     }
   }
 
-  async submit(input: unknown, guard: () => void) {
+  async submit(input: unknown, guard: () => void, seo?: import('../../shared/search-performance').PreparedSeo) {
     const data = saveSuggestionsInput.parse(input)
     guard()
     const receipt = (saved: DailyList, already_saved: boolean) => ({
@@ -251,12 +251,16 @@ export class SuggestionAttempt {
     if (this.generation(list).state === 'ready') return receipt(list, true)
     if (this.generation(list).state !== 'running') throw new Error('建议任务已结束')
     if (!suggestionsOutcomeValid(data.outcome, data.items.length)) throw new Error('建议数量与清单结论不一致')
+    const candidates = seo?.status === 'unavailable'
+      ? data.items.filter(item => item.action !== 'optimize_site_seo')
+      : data.items
     const items = await validateSuggestions(
       this.root,
-      data.items,
+      candidates,
       previousLists(this.root, this.day),
       this.generation(list).coverage_through!,
       this.mode === 'append' ? list.items : [],
+      seo,
     )
     guard()
     list = this.current()
@@ -269,7 +273,9 @@ export class SuggestionAttempt {
     }
     Object.assign(this.generation(list), {
       state: 'ready',
-      outcome: items.length === 0 && data.outcome === 'has_items' ? 'nothing_due' : data.outcome,
+      outcome: items.length === 0 && data.outcome === 'has_items'
+        ? candidates.length === 0 ? 'insufficient_data' : 'nothing_due'
+        : data.outcome,
       note: data.note,
       finished_at: new Date().toISOString(),
     })

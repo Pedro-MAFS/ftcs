@@ -317,3 +317,27 @@ test('搜索表现只在手动同步时获取，按正式网址和两期过滤�
   await f.run({ kind: 'disconnect' })
   assert.throws(cached, /绑定不可用/)
 })
+
+test('每日建议按报告截止日复用空快照，与手动同步共享请求，失败后允许重试', async t => {
+  const f = fixture(t)
+  const prepare = () => f.service.prepareSuggestions(f.root, new AbortController().signal)
+  assert.equal((await prepare()).status, 'unbound')
+  f.properties.set(site, 'siteOwner')
+  await f.run({ kind: 'connect' })
+  const id = (await f.run({ kind: 'bind', property: site, productionUrl: site })).binding!.id
+  let requests = 0
+  f.api.analytics = async () => { requests++; return [] }
+  const [daily] = await Promise.all([prepare(), f.run({ kind: 'performance', bindingId: id })])
+  assert.equal(daily.status, 'empty')
+  assert.equal(requests, 6)
+  assert.deepEqual(await prepare(), daily)
+  assert.equal(requests, 6)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 86400000 })
+  f.api.analytics = async () => { throw new Error('离线') }
+  await assert.rejects(prepare(), /离线/)
+  assert.equal(f.service.performance(f.root, id).latest?.status, 'failed')
+  f.api.analytics = async () => []
+  const retried = await prepare()
+  assert.equal(retried.status, 'empty')
+  assert.notDeepEqual(retried, daily)
+})

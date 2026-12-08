@@ -6,7 +6,8 @@ import { atomic } from '../mailbox/storage'
 import type { SearchCredentials } from './credentials'
 import { GoogleApiError, type SearchGoogleApi } from './google'
 import { checkSitemap, containsTag, mapsFromRobots, prepareHome, readPublicSite, siteUrl, verificationToken } from './site-content'
-import { fetchPerformance, savedPerformance, saveFailure, saveReport } from './performance'
+import type { PreparedSeo } from '../../shared/search-performance'
+import { fetchPerformance, periods, savedPerformance, saveFailure, saveReport } from './performance'
 
 type Api = Pick<SearchGoogleApi, 'properties' | 'property' | 'add' | 'tag' | 'verify' | 'maps' | 'submit' | 'analytics'>
 type CredentialAccess = Pick<SearchCredentials, 'authorize' | 'save' | 'clear'> & {
@@ -38,7 +39,25 @@ function read(root: string): SearchState {
   return record
 }
 
+export function localSearchBinding(root: string) {
+  const state = read(root)
+  return state.account && !state.reauth ? state.binding : undefined
+}
+
+async function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  let stop!: () => void
+  const interrupted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason)
+    signal.addEventListener('abort', stop, { once: true })
+  })
+  try { return await Promise.race([work, interrupted]) }
+  finally { signal.removeEventListener('abort', stop) }
+}
+
 export class SearchConsoleService {
+  private readonly syncs = new Map<string, { binding: string; result: Promise<SearchSnapshot> }>()
+
   private readonly running = new Map<string, { kind: string; controller: AbortController }>()
   private readonly candidates = new Map<string, Addresses>()
   private readonly retryAfter = new Map<string, number>()
@@ -66,7 +85,7 @@ export class SearchConsoleService {
     const { account, binding, reauth } = read(root)
     if (!account || reauth) throw new Error('请先连接 Google 账号。')
     if (!binding || binding.sub !== account.sub) throw new Error('尚未绑定 Search Console 资源。')
-    const { addresses, addressNotice } = await this.addresses(root)
+    const { addresses, addressNotice } = await bounded(this.addresses(root), signal)
     if (!addresses.includes(binding.productionUrl)) throw new Error(addressNotice || '正式网址已变化，请重新绑定。')
     const guard = () => {
       this.ensureRoot(root)
@@ -90,7 +109,52 @@ export class SearchConsoleService {
     })
   }
 
-  async run(root: string, revision: number, action: SearchAction): Promise<SearchSnapshot> {
+  async confirmSuggestionSite(root: string, id: string, signal = AbortSignal.timeout(30000)) {
+    this.ensureRoot(root)
+    const { addresses } = await bounded(this.addresses(root), signal)
+    const binding = localSearchBinding(root)
+    if (binding?.id !== id || !addresses.includes(binding.productionUrl)) throw new Error('站点绑定或正式网址已变化。')
+  }
+
+  async prepareSuggestions(root: string, signal: AbortSignal): Promise<PreparedSeo> {
+    this.ensureRoot(root)
+    const state = read(root)
+    if (!state.binding || !state.account) return { status: 'unbound' }
+    if (state.reauth) return { status: 'unavailable', reason: 'Google 需要重新授权。' }
+    const binding = state.binding
+    const cutoff = periods(new Date())[0].endDate
+    const reusable = (data: ReturnType<typeof savedPerformance>) =>
+      data.latest && data.latest.status !== 'failed' && data.report?.periods[0].endDate === cutoff
+    signal.throwIfAborted()
+    let cached
+    try { cached = savedPerformance(root, binding) } catch { /* replace an unreadable snapshot from Google */ }
+    if (!this.syncs.has(root) && cached && reusable(cached)) {
+      await this.confirmSuggestionSite(root, binding.id, signal)
+    } else {
+      const result = await bounded(this.run(root, state.revision, { kind: 'performance', bindingId: binding.id }, 30000), signal)
+      if (result.error) throw new Error(result.error)
+    }
+    const data = this.performance(root, binding.id)
+    if (!reusable(data) || !data.report || !data.latest || data.latest.status === 'failed') throw new Error('本轮搜索表现不可用。')
+    const report = data.report
+    return { status: data.latest.status, binding_id: binding.id, snapshot_id: report.id,
+      snapshot_path: 'data/seo/' + binding.id + '/snapshots/' + report.id + '.json', periods: report.periods,
+      pages: report.pages.slice(0, 10).map(page => ({ ...page, queries: page.queries?.slice(0, 3) })) }
+  }
+
+  async run(root: string, revision: number, action: SearchAction, budget = 120000): Promise<SearchSnapshot> {
+    if (action?.kind !== 'performance') return this.execute(root, revision, action, budget)
+    const active = this.syncs.get(root)
+    if (active) {
+      if (active.binding !== action.bindingId) throw new Error('站点绑定已变化。')
+      return active.result
+    }
+    const result = this.execute(root, revision, action, budget)
+    this.syncs.set(root, { binding: action.bindingId, result })
+    try { return await result } finally { this.syncs.delete(root) }
+  }
+
+  private async execute(root: string, revision: number, action: SearchAction, budget: number): Promise<SearchSnapshot> {
     this.ensureRoot(root)
     if (!action || !['cancel', 'connect', 'disconnect', 'refresh', 'prepare', 'bind', 'check', 'verify', 'maps', 'submit', 'performance'].includes(action.kind))
       throw new Error('未知的接入操作。')
@@ -106,7 +170,7 @@ export class SearchConsoleService {
     if (action.kind === 'performance' && (!state.binding || state.binding.id !== action.bindingId)) throw new Error('站点绑定已变化，请刷新。')
     const controller = new AbortController()
     const signal = controller.signal
-    const apiSignal = action.kind === 'performance' ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : signal
+    const apiSignal = action.kind === 'performance' ? AbortSignal.any([signal, AbortSignal.timeout(budget)]) : signal
     this.running.set(root, { kind: action.kind, controller })
     const guard = () => {
       this.ensureRoot(root)
@@ -147,7 +211,7 @@ export class SearchConsoleService {
         if (!state.account || state.reauth) {
           if (action.kind !== 'refresh') throw new Error('请先连接 Google。')
         } else {
-          const available = await this.addresses(root)
+          const available = await bounded(this.addresses(root), apiSignal)
           guard()
           if (action.kind === 'bind' || action.kind === 'prepare') {
             if (!available.addresses.includes(action.productionUrl)) throw new Error(available.addressNotice || '请选择当前工作区已上线的正式网址。')
@@ -156,12 +220,12 @@ export class SearchConsoleService {
           }
           if ((this.retryAfter.get(root) ?? 0) > Date.now()) throw new Error('Google 请求已达限额，请稍后重试。')
           checkingSavedGrant = true
-          const api = await this.credentials.api(root, state.account, apiSignal)
+          const api = await bounded(this.credentials.api(root, state.account, apiSignal), apiSignal)
           guard()
           if (action.kind === 'performance' && state.binding) {
-            const property = await api.property(state.binding.siteUrl)
+            const property = await bounded(api.property(state.binding.siteUrl), apiSignal)
             if (property.siteUrl !== state.binding.siteUrl || !readableProperty(property)) throw new Error('账号已无权读取该站点。')
-            const report = await fetchPerformance(state.binding, api)
+            const report = await bounded(fetchPerformance(state.binding, api), apiSignal)
             apiSignal.throwIfAborted()
             guard()
             saveReport(root, report)

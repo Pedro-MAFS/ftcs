@@ -364,12 +364,19 @@ const pages = new CloudflarePages(getCloudflareCredentials)
 let pagesCreationInFlight = false
 let domainAction: ((name: string, root: string, args: Record<string, unknown>, stillActive: () => boolean) => Promise<unknown>) | undefined
 let sitePreviewTab: string | undefined
-async function openManagedSitePreview(root: string, id: string, stillActive: () => boolean = () => true): Promise<void> {
+async function openManagedSitePreview(root: string, id: string, stillActive: () => boolean = () => true, pageUrl?: string): Promise<void> {
   const url = siteRuntime.previewUrl(root, id)
   const browser = await ensureBuiltinBrowser()
   if (!browser.ok) throw new Error('内置浏览器暂不可用，请重试。')
   if (!stillActive() || siteRuntime.previewUrl(root, id) !== url) throw new Error('预览状态或会话已变化，请重试。')
-  sitePreviewTab = await openSitePreviewTab(url, siteRuntime.snapshot(root).preview.state === 'running', sitePreviewTab)
+  const preview = new URL(url)
+  if (pageUrl && siteRuntime.snapshot(root).preview.state === 'running') {
+    const target = new URL(pageUrl)
+    preview.pathname = target.pathname
+    preview.search = target.search
+    preview.hash = target.hash
+  }
+  sitePreviewTab = await openSitePreviewTab(preview.href, siteRuntime.snapshot(root).preview.state === 'running', sitePreviewTab)
 }
 const siteAgentActions = new SiteAgentActions({
   refreshTab: root => {
@@ -390,6 +397,7 @@ const siteAgentActions = new SiteAgentActions({
   domains: (name, root, args, stillActive) => { if (!domainAction) throw new Error('域名管理不可用。'); return domainAction(name, root, args, stillActive) },
 })
 let runtime: OpenCodeRuntime | null = null
+let searchConsole: SearchConsoleService
 let agentRunner: AgentRunController | null = null
 const chatReferences = new ChatReferenceRegistry()
 /** 登录自启 / --hidden：创建后不强制 show */
@@ -508,6 +516,10 @@ function getAgentRunner(): AgentRunController {
       siteTool: (name, root, stillActive, args) => siteAgentActions.execute(name, root, stillActive, args),
       lifecycle: true,
       onAvailabilityChange: wakeWorkflowScheduler,
+      prepareSeo: async (root, signal) => {
+        try { return await searchConsole.prepareSuggestions(root, signal) }
+        finally { broadcastToWindows(IPC.SEARCH_CONSOLE_EVENT, { root }) }
+      },
       onSuggestionsChange: () => { notifySuggestionChange(); wakeWorkflowScheduler() },
       onDailyTask: task => {
         emitAgentEvent(null, { type: 'task.changed', task })
@@ -1096,8 +1108,8 @@ function registerIpcHandlers(): void {
     if (!['install', 'preview', 'build'].includes(kind)) throw new Error('无效的操作类型。')
     return siteRuntime.cancel(currentSiteWorkspace(root), kind, String(id))
   }))
-  ipcMain.handle(IPC.SITE_RUNTIME_OPEN, (_event, root: string, id: string) => siteAction(async () => {
-    await openManagedSitePreview(currentSiteWorkspace(root), String(id))
+  ipcMain.handle(IPC.SITE_RUNTIME_OPEN, (_event, root: string, id: string, pageUrl?: string) => siteAction(async () => {
+    await openManagedSitePreview(currentSiteWorkspace(root), String(id), undefined, pageUrl)
   }))
   ipcMain.handle(IPC.CLOUDFLARE_GET_STATE, () => getCloudflareState())
   ipcMain.handle(IPC.CLOUDFLARE_CONNECT, () => connectCloudflare())
@@ -1147,7 +1159,7 @@ function registerIpcHandlers(): void {
     }
     return { ...ctx.binding, subdomain: ctx.subdomain, domains, pending: pending?.accountId === ctx.binding.accountId && pending.project === ctx.binding.project ? pending : undefined }
   }
-  const searchConsole = new SearchConsoleService(new SearchCredentials(), root =>
+  searchConsole = new SearchConsoleService(new SearchCredentials(), root =>
     productionAddresses(root, listDomains), root => {
       currentSiteWorkspace(root)
       if (switchingWorkspace || isCleaningUp) throw new Error('工作区正在关闭。')
@@ -2549,6 +2561,7 @@ function registerIpcHandlers(): void {
       return item
     }
     const target = await resolveDestination(root, pendingItem())
+    if (target.kind === 'website_seo') await searchConsole.confirmSuggestionSite(root, target.binding_id)
     checkDailyContext(ref)
     pendingItem()
     return target

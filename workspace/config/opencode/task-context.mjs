@@ -37,7 +37,7 @@ async function checkSuggestionTool(sessionID, callID, tool, args) {
     method: 'POST',
     headers: { authorization: `Bearer ${process.env.FTCS_TASK_PLUGIN_KEY}`, 'content-type': 'application/json' },
     body: JSON.stringify({
-      sessionID, callID, tool, scopeVersion: 1, restricted: guardedSessions.get(sessionID) === true,
+      sessionID, callID, tool, scopeVersion: 2, restricted: guardedSessions.get(sessionID) === true,
       args: { name: args.name, path: args.path, filePath: args.filePath,
         pattern: tool === 'glob' ? args.pattern : undefined, include: args.include },
     }),
@@ -114,15 +114,16 @@ export const TaskContext = async () => ({
     if (!viewed) return
     suggestionReads.delete(args)
     const { original, scope } = viewed
+    const filteredDirectory = [scope.accounts, scope.seo].find(group => group?.directory === '')
     if (tool !== 'read') {
       delete args.include
       delete args.path
       Object.assign(args, original)
       Object.assign(output, await searchSuggestionFiles(tool, original, scope))
-    } else if (scope.accounts?.directory === '' && output.metadata?.display?.type === 'directory') {
+    } else if (filteredDirectory && output.metadata?.display?.type === 'directory') {
       // Only the active mailbox is visible, including in the saved tool preview.
       const display = output.metadata.display
-      const active = scope.accounts.active
+      const active = filteredDirectory.active
       const folder = active && await lstat(path.join(scope.path, active)).catch(error => {
         if (error.code !== 'ENOENT') throw error
       })
@@ -141,7 +142,7 @@ export const TaskContext = async () => ({
     }
     // Account and workspace selection may change while a large query is running.
     const current = await checkSuggestionTool(sessionID, callID, tool, original)
-    if (!current || current.path !== scope.path || current.accounts?.active !== scope.accounts?.active)
-      throw new Error('工作区或托管邮箱已变更，请重新读取')
+    if (!current || current.path !== scope.path || current.accounts?.active !== scope.accounts?.active || current.seo?.active !== scope.seo?.active)
+      throw new Error('工作区、邮箱或站点绑定已变更，请重新读取')
   },
 })
