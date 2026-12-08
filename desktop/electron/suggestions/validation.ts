@@ -299,6 +299,11 @@ export async function resolveDestination(root: string, item: SuggestionInput): P
     }
     throw error
   }
+  if (target.kind === 'website') {
+    const prompt = ['请使用 build-website 检查当前工作区的独立站并实施以下建议。', item.title,
+      item.basis, '请先在本地完成修改并预览，发布由我确认。'].join('\n')
+    return { ...target, title: item.title, basis: item.basis, prompt }
+  }
   return target
 }
 

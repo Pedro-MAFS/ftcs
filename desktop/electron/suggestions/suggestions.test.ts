@@ -257,6 +257,11 @@ test('navigation resolves current object identity without reapplying generation 
   const target = { id: 81, branch: 'main' }
   write('.ftcs/site-release.json', { version: 1, createdRepositories: [], target,
     commitSha: 'b'.repeat(40), history: [{ target, commitSha: commit.commit_sha }] })
+  const maintenance = await resolve('manage_website', { kind: 'website' }, [{ use_target: true }, { ref: commit }])
+  assert.ok(maintenance.kind === 'website')
+  assert.equal(maintenance.title, item.title)
+  assert.equal(maintenance.basis, item.basis)
+  assert.ok(maintenance.prompt.includes(item.basis))
   assert.deepEqual(await resolve('check_site_release', { kind: 'website' }, [{ ref: commit }]), commit)
   await assert.rejects(resolve('check_site_release', { kind: 'website' }, [{ ref: { ...commit, branch: 'other' } }]), /提交/)
 })

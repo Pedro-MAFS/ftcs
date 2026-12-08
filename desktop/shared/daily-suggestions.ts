@@ -48,10 +48,10 @@ export function canAppendDailySuggestions(list: DailyList) {
 }
 
 export type FeedbackChoice = { state: 'done' } | { state: 'not_applicable'; reason?: string }
-export type SeoDestination = Extract<SuggestionInput['target'], { kind: 'website_seo' }> & {
+export type SiteSuggestionDestination = Extract<SuggestionInput['target'], { kind: 'website' | 'website_seo' }> & {
   title: string; basis: string; prompt: string
 }
-export type DailyDestination = Exclude<SuggestionInput['target'], { kind: 'website_seo' }> | SeoDestination |
+export type DailyDestination = Exclude<SuggestionInput['target'], { kind: 'website' | 'website_seo' }> | SiteSuggestionDestination |
   Extract<SuggestionReference, { kind: 'site_commit' }>
 
 export function canRetryDailyGeneration(generation?: DailyList['generation']) {

@@ -4,7 +4,7 @@ import Icon from '../components/shared/Icon.vue'
 import SiteSearchConsole from '../components/site/SiteSearchConsole.vue'
 import SiteDomains from '../components/site/SiteDomains.vue'
 import SiteSteps from '../components/site/SiteSteps.vue'
-import { pendingRelease, pendingSeo } from '../components/workflow/daily-navigation'
+import { pendingRelease, pendingSiteSuggestion } from '../components/workflow/daily-navigation'
 import { showToast } from '../composables/useToast'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceLayout } from '../composables/useWorkspaceLayout'
@@ -56,23 +56,25 @@ async function addVerificationTag(url: string, tag: string) {
     showToast(err instanceof Error ? err.message : RUNTIME_NOT_READY, { tone: 'error' })
   } finally { dialogueBusy.value = false }
 }
-const seoRequest = ref('')
-const seoContext = computed(() => pendingSeo.value?.ref.workspaceContext.root === site.value?.workspaceRoot ? pendingSeo.value : undefined)
-watch(seoContext, context => {
-  seoRequest.value = context?.target.prompt ?? ''
+const suggestionRequest = ref('')
+const suggestionContext = computed(() => pendingSiteSuggestion.value?.ref.workspaceContext.root === site.value?.workspaceRoot ? pendingSiteSuggestion.value : undefined)
+const suggestedPageUrl = computed(() => suggestionContext.value?.target.kind === 'website_seo' ? suggestionContext.value.target.page_url : undefined)
+watch(suggestionContext, context => {
+  suggestionRequest.value = context?.target.prompt ?? ''
   if (context) tab.value = 'workspace'
 })
-async function startSeoEdit() {
-  const context = seoContext.value
-  if (!context || agentBusy.value || !seoRequest.value.trim() || !window.ftcs) return
+async function startSuggestedEdit() {
+  const context = suggestionContext.value
+  if (!context || agentBusy.value || !suggestionRequest.value.trim() || !window.ftcs) return
   dialogueBusy.value = true
   try {
     const target = await window.ftcs.resolveDailySuggestionTarget(context.ref)
-    if (target.kind !== 'website_seo' || target.binding_id !== context.target.binding_id ||
-        target.page_url !== context.target.page_url || context !== seoContext.value || !pageActive)
+    if (context !== suggestionContext.value || !pageActive || target.kind !== context.target.kind ||
+        (target.kind === 'website_seo' && context.target.kind === 'website_seo' &&
+          (target.binding_id !== context.target.binding_id || target.page_url !== context.target.page_url)))
       throw new Error('建议或站点已改变，请重新打开建议。')
     showAgentPanel()
-    const result = await window.ftcs.sendAgentMessage(seoRequest.value.trim())
+    const result = await window.ftcs.sendAgentMessage(suggestionRequest.value.trim())
     if (!result.ok || !result.accepted) throw new Error(result.message || '请求未发送，请重试。')
     openLocal(1)
   } catch (err) { showToast(err instanceof Error ? err.message : RUNTIME_NOT_READY, { tone: 'error' }) }
@@ -177,7 +179,7 @@ async function cancelLocal(kind: 'install' | 'preview' | 'build') {
 }
 async function openPreview() {
   if (!site.value || !localRun.value || !window.ftcs) return
-  await localAction(() => window.ftcs!.openSitePreview(site.value!.workspaceRoot, localRun.value!.preview.id, seoContext.value?.target.page_url))
+  await localAction(() => window.ftcs!.openSitePreview(site.value!.workspaceRoot, localRun.value!.preview.id, suggestedPageUrl.value))
 }
 async function submitAddress() {
   if (!site.value || !localRun.value || !window.ftcs) return
@@ -898,12 +900,12 @@ onUnmounted(() => {
       </button>
     </nav>
 
-    <section v-if="seoContext && tab === 'workspace'" class="task-card seo-advice">
-      <h2>{{ seoContext.target.title }}</h2>
-      <p class="site-path">{{ seoContext.target.page_url }}</p><p>{{ seoContext.target.basis }}</p>
-      <label>修改要求<textarea v-model="seoRequest" rows="5" /></label>
-      <div class="site-actions"><button class="btn primary" :disabled="agentBusy || !seoRequest.trim() || site?.status !== 'ready'" @click="startSeoEdit">开始修改</button>
-        <button class="btn secondary" @click="pendingSeo = undefined">关闭建议</button></div>
+    <section v-if="suggestionContext && tab === 'workspace'" class="task-card site-advice">
+      <h2>{{ suggestionContext.target.title }}</h2>
+      <p v-if="suggestedPageUrl" class="site-path">{{ suggestedPageUrl }}</p><p>{{ suggestionContext.target.basis }}</p>
+      <label>修改要求<textarea v-model="suggestionRequest" rows="5" /></label>
+      <div class="site-actions"><button class="btn primary" :disabled="agentBusy || !suggestionRequest.trim() || site?.status !== 'ready'" @click="startSuggestedEdit">开始修改</button>
+        <button class="btn secondary" @click="pendingSiteSuggestion = undefined">关闭建议</button></div>
     </section>
     <SiteSteps v-if="tab === 'workspace'" label="工作区站点" :steps="['站点项目', '本地预览', '构建检查']" :selected="workspaceStep" @select="openLocal">
       <p v-if="siteMessage" class="notice" role="status">{{ siteMessage }}</p>
@@ -1099,8 +1101,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.seo-advice { margin-bottom: 16px; }
-.seo-advice textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; margin: 6px 0 10px; padding: 8px; color: var(--text); background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+.site-advice { margin-bottom: 16px; }
+.site-advice textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; margin: 6px 0 10px; padding: 8px; color: var(--text); background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
 .site-page {
   container: site / inline-size;
   width: 100%; flex: 1; min-width: 0; min-height: 0; overflow-y: auto;
