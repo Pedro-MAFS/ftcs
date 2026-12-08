@@ -6,7 +6,6 @@ import { atomic } from '../mailbox/storage'
 import type { SearchCredentials } from './credentials'
 import { GoogleApiError, type SearchGoogleApi } from './google'
 import { checkSitemap, containsTag, mapsFromRobots, prepareHome, readPublicSite, siteUrl, verificationToken } from './site-content'
-import type { PreparedSeo } from '../../shared/search-performance'
 import { fetchPerformance, periods, savedPerformance, saveFailure, saveReport } from './performance'
 
 type Api = Pick<SearchGoogleApi, 'properties' | 'property' | 'add' | 'tag' | 'verify' | 'maps' | 'submit' | 'analytics'>
@@ -39,9 +38,9 @@ function read(root: string): SearchState {
   return record
 }
 
-export function localSearchBinding(root: string) {
+export function localSearchBinding(root: string, indexOnly = false) {
   const state = read(root)
-  return state.account && !state.reauth ? state.binding : undefined
+  return state.account && (indexOnly || !state.reauth) ? state.binding : undefined
 }
 
 async function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -116,30 +115,32 @@ export class SearchConsoleService {
     if (binding?.id !== id || !addresses.includes(binding.productionUrl)) throw new Error('站点绑定或正式网址已变化。')
   }
 
-  async prepareSuggestions(root: string, signal: AbortSignal): Promise<PreparedSeo> {
+  async syncSuggestionPerformance(root: string, signal: AbortSignal): Promise<void> {
     this.ensureRoot(root)
     const state = read(root)
-    if (!state.binding || !state.account) return { status: 'unbound' }
-    if (state.reauth) return { status: 'unavailable', reason: 'Google 需要重新授权。' }
     const binding = state.binding
-    const cutoff = periods(new Date())[0].endDate
-    const reusable = (data: ReturnType<typeof savedPerformance>) =>
-      data.latest && data.latest.status !== 'failed' && data.report?.periods[0].endDate === cutoff
-    signal.throwIfAborted()
-    let cached
-    try { cached = savedPerformance(root, binding) } catch { /* replace an unreadable snapshot from Google */ }
-    if (!this.syncs.has(root) && cached && reusable(cached)) {
-      await this.confirmSuggestionSite(root, binding.id, signal)
-    } else {
+    if (!binding || !state.account) return
+    try {
+      if (state.reauth) throw new Error('Google 需要重新授权。')
+      const cutoff = periods(new Date())[0].endDate
+      signal.throwIfAborted()
+      let cached
+      try { cached = savedPerformance(root, binding) } catch { /* attempt a fresh sync */ }
+      if (!this.syncs.has(root) && cached?.latest && cached.latest.status !== 'failed' && cached.report?.periods[0].endDate === cutoff) {
+        await this.confirmSuggestionSite(root, binding.id, signal)
+        return
+      }
       const result = await bounded(this.run(root, state.revision, { kind: 'performance', bindingId: binding.id }, 30000), signal)
       if (result.error) throw new Error(result.error)
+    } catch (error) {
+      this.ensureRoot(root)
+      // execute already persists API failures. Record failures before the API call as well,
+      // without overwriting a newer result or another binding's index.
+      const current = read(root)
+      if (current.binding?.id === binding.id && current.revision === state.revision)
+        saveFailure(root, binding, error instanceof Error ? error.message : '搜索表现同步失败。')
+      throw error
     }
-    const data = this.performance(root, binding.id)
-    if (!reusable(data) || !data.report || !data.latest || data.latest.status === 'failed') throw new Error('本轮搜索表现不可用。')
-    const report = data.report
-    return { status: data.latest.status, binding_id: binding.id, snapshot_id: report.id,
-      snapshot_path: 'data/seo/' + binding.id + '/snapshots/' + report.id + '.json', periods: report.periods,
-      pages: report.pages.slice(0, 10).map(page => ({ ...page, queries: page.queries?.slice(0, 3) })) }
   }
 
   async run(root: string, revision: number, action: SearchAction, budget = 120000): Promise<SearchSnapshot> {

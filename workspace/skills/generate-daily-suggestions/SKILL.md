@@ -29,10 +29,7 @@ description: 桌面生成「今日工作」时使用。结合工作区近期业�
 
 - **首次上线。** 一个工作区共用一个站点，可以展示多个产品。业务员创建站点、编写内容并在本地预览，确认后将源码推送到 GitHub，关联 Cloudflare Pages 完成部署，再核对上线版本。
 - **日常维护。** 产品资料更新或客户反复询问同一个问题时，业务员可以据此修订产品介绍或常见问题，预览后再次发布。GitHub 提交记录表明哪些修改已经推送，部署记录和最近确认上线的版本说明发布走到了哪一步。
-
-**搜索优化。** 查看 `task_begin` 返回的 `prepared.seo`。状态为 `ready` 或 `partial` 时，先读两期概览和候选页的点击、展示、点击率与平均排名，再按需要看搜索词、站点现有内容和资料库。页面按展示量挑选，搜索词只返回部分明细，缺失值表示 Google 没有返回该行。有业务资料支持的具体改动才值得推荐。例如买家反复搜索某个产品规格，而产品页遗漏了资料库中已有的规格表，可以建议完善该页。是否推荐由你结合当天其他工作与用户反馈决定。
-
-用 `optimize_site_seo` 提交，目标为 `{"kind":"website_seo","binding_id":"本轮 binding_id","page_url":"快照中完整页面 URL"}`。证据至少引用该页或其搜索词的真实行 `{"ref":{"kind":"search_performance","binding_id":"本轮 binding_id","snapshot_id":"本轮 snapshot_id","row_id":"对应行的 id"}}`。可以同时引用支持改动的画像或原始资料。标题写具体要改什么，依据写明统计期、数据和页面缺口。历史反馈可供参考，证据须来自本轮快照。`unbound`、`empty` 或 `unavailable` 时继续检查邮件、获客等工作；Google 出错只影响搜索优化。
+- **搜索优化。** 核心目标是提高独立站在目标买家相关搜索词下的 Google 自然搜索排名，让买家更容易找到合适的产品。站点上线后，业务员可以从近期搜索表现的变化入手，看看买家用哪些词找到产品，以及落地页有没有回答他们关心的问题。例如，买家多次搜索某款产品的尺寸，而对应页面只展示了产品照片。资料库里已有规格表时，可以把尺寸补到该页，发布一段时间后再看该页在相关搜索词下的平均排名和点击次数有何变化。
 
 ## 工作区资料
 
@@ -49,7 +46,9 @@ description: 桌面生成「今日工作」时使用。结合工作区近期业�
 | `data/mail/workspace.json` | `active_account_id` 指向当前托管账号。下文邮箱文件均在 `data/mail/accounts/<active_account_id>/` 下。 |
 | 邮箱的 `contacts.jsonl` 和 `messages/YYYY-MM.jsonl` | 联系人资料和按首次入库 UTC 月份分片的收发记录。`conversation_contact_ids` 关联联系人，`message_id` 是 FTCS 本地消息 ID。`ingested_at` 是入库时间，`occurred_at` 是实际往来时间。 |
 | 邮箱的 `sends/YYYY-MM.jsonl`、`sync/` 和 `copies/` | 分别记录发送尝试及结果、收件箱和已发送文件夹的同步进度、服务器邮件副本及已读状态。 |
-| `prepared.seo.snapshot_path` | 当前正式站点的搜索表现快照。periods 依次为本期和上期，pages 含页面行及其 queries；prepared 中只摘录靠前的候选页和词。 |
+| `.ftcs/search-console.json` | 当前工作区的 Search Console 接入配置。`binding.id` 标识绑定，`binding.productionUrl` 是正式网址，`reauth` 表示需要重新授权。 |
+| `data/seo/<binding.id>/latest.json` | 当前绑定的同步索引。`status` 和 `attemptedAt` 说明最近一次同步结果和时间。`ready` 表示有数据，`partial` 表示部分明细缺失，`empty` 表示暂无数据。`failed` 时 `error` 记录原因，`snapshotId` 可能仍指向上次成功的快照。 |
+| `data/seo/<binding.id>/snapshots/<snapshotId>.json` | 两期搜索表现。`periods` 依次是本期、上期，`pages[].key` 是页面 URL，`queries[].key` 是该页的搜索词，行的 `id` 用于引用证据。 |
 | `website/` | 当前工作区的站点源码，可用于核对站点内容。 |
 | `.ftcs/site-release.json` | `target` 和 `commitSha` 标记推送的仓库、分支和提交，`pendingDeployment` 记录待确认部署，`lastOnline` 记录最近确认上线的版本。 |
 | `data/suggestions/YYYY-MM/YYYY-MM-DD.json` | 当日清单及其依据。`items[].feedback` 记录用户标记的待处理、已完成、不适用，以及用户填写的原因。 |

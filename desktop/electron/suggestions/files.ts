@@ -43,7 +43,7 @@ export interface SuggestionReadScope {
   accounts?: { directory: string; active: string | null }
 }
 
-export function checkSuggestionRead(root: string, tool: string, args: Record<string, unknown>, seoBinding?: string): SuggestionReadScope {
+export function checkSuggestionRead(root: string, tool: string, args: Record<string, unknown>): SuggestionReadScope {
   const searching = tool === 'glob' || tool === 'grep'
   const input = searching ? args.path ?? '.' : args.filePath
   if (typeof input !== 'string' || !input) throw new Error('请指定工作区内的路径')
@@ -74,7 +74,8 @@ export function checkSuggestionRead(root: string, tool: string, args: Record<str
   const seo = 'data/seo'
   if (rel === seo || rel.startsWith(seo + '/') || searching && (!rel || seo.startsWith(rel + '/'))) {
     let active: string | null = null
-    try { if (seoBinding && localSearchBinding(root)?.id === seoBinding) active = seoBinding } catch { /* other workflows remain available */ }
+    const indexOnly = tool === 'read' && parts.length === 4 && parts[3] === 'latest.json'
+    try { active = localSearchBinding(root, indexOnly)?.id ?? null } catch { /* other workflows remain available */ }
     if (rel.startsWith(seo + '/')) {
       if (parts[2] !== active) throw new Error('建议任务只可读取本轮绑定站点的搜索表现')
     } else scope.seo = { directory: seo.split('/').slice(rel ? parts.length : 0).join('/'), active }

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 import { SuggestionAttempt, claimDay, readList, recoverList, saveFeedback } from './store'
+import { periods } from '../search-console/performance'
 import { resolveDestination } from './validation'
 import { localDay } from '../../shared/daily-suggestions'
 import { checkSuggestionRead } from './files'
@@ -365,7 +366,7 @@ test('a workspace run requires begin, the owner session, and a save before done'
   assert.throws(() => runner.guard('daily', 'read', { filePath: 'data/mail/workspace.json' }))
   const task = await runner.begin('daily', request)
   assert.ok('prepared' in task && task.prepared)
-  assert.deepEqual(task.prepared.seo, { status: 'unavailable', reason: 'Google 超时' })
+  assert.deepEqual(Object.keys(task.prepared).sort(), ['coverage_from', 'coverage_through', 'date', 'list_path', 'mode', 'timezone'])
   const done = { task_id: task.task_id, outcome: 'succeeded' as const, message: '完成' }
   assert.throws(() => runner.done('daily', done), /先保存/)
   const ctx = {
@@ -488,31 +489,38 @@ test('changing the schedule withdraws only an automatic request still waiting to
 })
 
 test('SEO 建议只接受本轮快照内目标页面的证据，旧清单按原始快照打开', async t => {
-  const { root, write } = fixture(t)
+  const { root, write, item: mailItem } = fixture(t)
   const site = 'https://shop.example/', page = site + 'catalog/'
   const binding = randomUUID(), snapshot = randomUUID()
   const state = { version: 1, revision: 1, account: { id: 'a', sub: 'a' }, setup: { productionUrl: site, property: site },
     binding: { id: binding, productionUrl: site, siteUrl: site, sub: 'a' } }
-  const period = { startDate: '2026-11-01', endDate: '2026-11-28', total: null }
-  const seo = { status: 'ready' as const, binding_id: binding, snapshot_id: snapshot, snapshot_path: '', periods: [period, period], pages: [] }
+  write('data/seo/' + binding + '/latest.json', { version: 1, status: 'ready', snapshotId: snapshot })
   write('.ftcs/search-console.json', state)
   write('data/seo/' + binding + '/snapshots/' + snapshot + '.json', { version: 1, id: snapshot, bindingId: binding,
-    productionUrl: site, property: site, periods: seo.periods, days: [], pages: [{ id: 'p1', key: page, queries: [
+    productionUrl: site, property: site, periods: periods(new Date()), days: [], pages: [{ id: 'p1', key: page, queries: [
       { id: 'p1-q0', key: 'trade catalog', current: { clicks: 1, impressions: 10, ctr: 0.1, position: 3 }, previous: null }] }] })
   const target = { kind: 'website_seo' as const, binding_id: binding, page_url: page }
   const evidence = { kind: 'search_performance' as const, binding_id: binding, snapshot_id: snapshot, row_id: 'p1-q0' }
   const item = { action: 'optimize_site_seo' as const, title: '补充规格', basis: '客户搜索规格', target, evidence: [{ ref: evidence }] }
   const attempt = new SuggestionAttempt(root, localDay())
   attempt.begin()
-  const submit = (row: typeof item, prepared = seo) => attempt.submit({ task_id: attempt.id, outcome: 'has_items', items: [row] }, () => {}, prepared)
-  await assert.rejects(submit(item, { ...seo, snapshot_id: randomUUID() }), /本轮/)
+  const submit = (row: typeof item) => attempt.submit({ task_id: attempt.id, outcome: 'has_items', items: [row] }, () => {})
+  await assert.rejects(submit({ ...item, evidence: [{ ref: { ...evidence, snapshot_id: randomUUID() } }] }), /latest.json/)
   await assert.rejects(submit({ ...item, target: { ...target, page_url: site + 'other' } }), /目标页面/)
   await assert.rejects(submit({ ...item, evidence: [] }))
   await submit(item)
   const destination = await resolveDestination(root, attempt.current().items[0])
   assert.ok(destination.kind === 'website_seo' && destination.prompt.includes('trade catalog') && destination.prompt.includes(page))
-  assert.throws(() => checkSuggestionRead(root, 'read', { filePath: 'data/seo/' + randomUUID() }, binding))
-  assert.deepEqual(checkSuggestionRead(root, 'glob', { path: '.' }, binding).seo, { active: binding, directory: 'data/seo' })
+  assert.throws(() => checkSuggestionRead(root, 'read', { filePath: 'data/seo/' + randomUUID() }))
+  assert.deepEqual(checkSuggestionRead(root, 'glob', { path: '.' }).seo, { active: binding, directory: 'data/seo' })
+  const indexPath = 'data/seo/' + binding + '/latest.json'
+  write(indexPath, { version: 1, status: 'failed', snapshotId: snapshot, error: 'Google 离线' })
+  const next = new SuggestionAttempt(root, localDay(new Date(Date.now() + 86400000)))
+  next.begin()
+  await next.submit({ task_id: next.id, outcome: 'has_items', items: [item, mailItem] }, () => {})
+  assert.deepEqual(next.current().items.map(i => i.action), ['reply_to_mail'])
   write('.ftcs/search-console.json', { ...state, reauth: true })
+  assert.equal(checkSuggestionRead(root, 'read', { filePath: indexPath }).path, fs.realpathSync(path.join(root, indexPath)))
+  assert.throws(() => checkSuggestionRead(root, 'read', { filePath: 'data/seo/' + binding + '/snapshots/' + snapshot + '.json' }))
   await assert.rejects(resolveDestination(root, item), /绑定已变化/)
 })

@@ -516,8 +516,8 @@ function getAgentRunner(): AgentRunController {
       siteTool: (name, root, stillActive, args) => siteAgentActions.execute(name, root, stillActive, args),
       lifecycle: true,
       onAvailabilityChange: wakeWorkflowScheduler,
-      prepareSeo: async (root, signal) => {
-        try { return await searchConsole.prepareSuggestions(root, signal) }
+      syncSuggestionData: async (root, signal) => {
+        try { return await searchConsole.syncSuggestionPerformance(root, signal) }
         finally { broadcastToWindows(IPC.SEARCH_CONSOLE_EVENT, { root }) }
       },
       onSuggestionsChange: () => { notifySuggestionChange(); wakeWorkflowScheduler() },

@@ -1,6 +1,6 @@
 import { localSearchBinding } from '../search-console/service'
-import { readSnapshot } from '../search-console/performance'
-import type { PreparedSeo, PerformanceReport } from '../../shared/search-performance'
+import { periods, readSnapshot, savedPerformance } from '../search-console/performance'
+import type { PerformanceReport } from '../../shared/search-performance'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -308,19 +308,31 @@ export async function validateSuggestions(
   history: Iterable<DailyList>,
   through: string,
   existing: SuggestionInput[] = [],
-  seo?: PreparedSeo,
 ) {
   const candidates = Array.from(items.entries()).filter(([, item]) => !existing.some(old =>
     old.action === item.action && JSON.stringify(old.target) === JSON.stringify(item.target) && repeatsEvidence(item, old)))
-  const allRefs = candidates.flatMap(([, item]) => [item.target, ...refs(item)])
+  const unique = new Map<string, SuggestionInput>()
+  const snapshots = new Map<string, PerformanceReport>()
+  let currentReport: PerformanceReport | undefined
+  if (candidates.some(([, item]) => item.action === 'optimize_site_seo')) {
+    try {
+      const binding = localSearchBinding(root)
+      const saved = binding && savedPerformance(root, binding)
+      if (saved?.report && ['ready', 'partial'].includes(saved.latest?.status ?? '') &&
+          saved.report.periods[0].endDate === periods(new Date(through))[0].endDate) {
+        currentReport = saved.report
+        snapshots.set(currentReport.id, currentReport)
+      }
+    } catch { /* unreadable search data must not block other suggestions */ }
+  }
+  const eligible = candidates.filter(([, item]) => item.action !== 'optimize_site_seo' || currentReport)
+  const allRefs = eligible.flatMap(([, item]) => [item.target, ...refs(item)])
   const mail = await findMessages(
     root,
     allRefs.filter((r): r is MailRef => r.kind === 'mail_message'),
     through,
   )
-  const unique = new Map<string, SuggestionInput>()
-  const snapshots = new Map<string, PerformanceReport>()
-  for (const [index, item] of candidates) {
+  for (const [index, item] of eligible) {
     const base = 'items[' + index + ']'
     if (targetKinds[item.action] !== item.target.kind)
       throw new InvalidReference(base + '.target', '业务动作与页面目标不匹配')
@@ -330,9 +342,9 @@ export async function validateSuggestions(
       throw new InvalidReference(base + '.evidence', '请引用对应的站点提交')
     const searchRefs = refs(item).filter(ref => ref.kind === 'search_performance')
     if (item.target.kind === 'website_seo' || searchRefs.length) {
-      if (item.action !== 'optimize_site_seo' || !seo || !('snapshot_id' in seo) || seo.status === 'empty' ||
-          searchRefs.some(ref => ref.binding_id !== seo.binding_id || ref.snapshot_id !== seo.snapshot_id))
-        throw new InvalidReference(base + '.evidence', '请只使用本轮准备的搜索表现数据')
+      if (item.action !== 'optimize_site_seo' || !currentReport ||
+          searchRefs.some(ref => ref.binding_id !== currentReport.bindingId || ref.snapshot_id !== currentReport.id))
+        throw new InvalidReference(base + '.evidence', '请重新读取当前站点 latest.json 所指向的快照')
       try { seoDestination(root, item, snapshots) }
       catch (error) { throw new InvalidReference(base + '.evidence', error instanceof Error ? error.message : '搜索表现不可用') }
     }
@@ -361,5 +373,5 @@ export async function validateSuggestions(
           throw new InvalidReference('items', '用户已完成该事项，请核对新事实或移除该项')
       }
     }
-  return [...unique.values()]
+  return { items: [...unique.values()], skippedSeo: candidates.length - eligible.length }
 }

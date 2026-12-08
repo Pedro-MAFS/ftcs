@@ -44,8 +44,3 @@ export interface SavedPerformance {
   latest: PerformanceIndex | null
   report: PerformanceReport | null
 }
-
-export type PreparedSeo =
-  | { status: 'unavailable' | 'unbound'; reason?: string }
-  | { status: 'ready' | 'partial' | 'empty'; binding_id: string; snapshot_id: string; snapshot_path: string;
-      periods: PerformanceReport['periods']; pages: PerformancePage[] }
