@@ -28,6 +28,15 @@ const verificationTag = computed(() => {
 const authed = computed(() => !!state.value?.account && !state.value.reauth)
 const validSite = computed(() => !!state.value?.setup && state.value.addresses.includes(state.value.setup.productionUrl))
 const bound = computed(() => !!state.value?.binding && validSite.value && authed.value)
+function usesPagesDomain(address?: string) {
+  if (!address) return false
+  try { return new URL(address).hostname.endsWith('.pages.dev') }
+  catch { return false }
+}
+const showPagesDomainNotice = computed(() => {
+  if (selected.value === 2) return authed.value && usesPagesDomain(choice.value)
+  return selected.value === 5 && bound.value && usesPagesDomain(state.value?.binding?.productionUrl)
+})
 const panel = ref<'performance' | 'settings'>('settings')
 watch(() => bound.value && state.value?.binding?.id, id => {
   panel.value = id && state.value?.setup?.submittedAt ? 'performance' : 'settings'
@@ -175,6 +184,9 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
       <div class="detail" :aria-busy="!!busy">
         <small>Google Search Console · {{ statuses[selected - 1] }}</small>
         <h2>{{ heading }}</h2>
+        <p v-if="showPagesDomainNotice" class="domain-notice" role="status">
+          当前使用 Cloudflare 免费域名（*.pages.dev），Google 可能无法正常读取站点地图。建议绑定自有域名后再接入 Google Search Console。
+        </p>
         <template v-if="selected === 1">
           <p v-if="state.account">Google 账号 · {{ state.account.email }}</p>
           <p>允许 FTCS 读取搜索表现、验证本站所有权并提交站点地图。</p>
@@ -245,6 +257,7 @@ onUnmounted(() => { alive = false; removeChange?.(); removeDomains?.() })
 h2 { font-size: 21px; margin: 10px 0 16px; }
 p, small { color: var(--text-secondary); overflow-wrap: anywhere; }
 p { margin: 6px 0; font-size: 13px; }
+.domain-notice { margin-bottom: 12px; padding: 9px 12px; border-left: 3px solid var(--warning); background: var(--warning-bg); color: var(--text); line-height: 1.6; }
 button, select, input { font: inherit; color: var(--text); }
 button { border-radius: 6px; cursor: pointer; font-size: 13px; padding: 6px 10px; }
 button:disabled { opacity: .55; cursor: default; }

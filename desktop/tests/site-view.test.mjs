@@ -170,6 +170,32 @@ test('Google SEO opens Search Console in a built-in user tab before authorizatio
   assert.deepEqual(destinations, [{ key: 'console-tab', url: 'https://search.google.com/search-console' }])
 })
 
+test('Google SEO warns on the selected Pages domain and uses the bound domain for sitemap submission', async t => {
+  const url = 'https://store.pages.dev/'
+  const custom = 'https://store.pages.dev.example.com/'
+  const state = { version: 1, revision: 1, account: { email: 'site@example.com' }, addresses: [url, custom],
+    binding: { id: 'current', productionUrl: url, siteUrl: url },
+    setup: { productionUrl: url, mode: 'existing', mapUrl: url + 'sitemap.xml' } }
+  const screen = await mount(t, { getSearchConsole: async () => ok(state), searchConsoleAction: async () => ok(state) })
+  await screen.click('Google SEO')
+  const { document, Event } = screen.dom.window
+  const steps = document.querySelectorAll('nav[aria-label="接入进度"] button')
+  const notice = () => document.querySelector('.domain-notice')
+  steps[1].click()
+  await tick()
+  assert.match(notice().textContent, /Cloudflare 免费域名/)
+  assert.equal(screen.button('新增站点').disabled, false)
+  const choice = document.querySelector('.console select')
+  choice.value = custom
+  choice.dispatchEvent(new Event('change'))
+  await tick()
+  assert.equal(notice(), null)
+  steps[4].click()
+  await tick()
+  assert.match(notice().textContent, /站点地图/)
+  assert.equal(screen.button('提交地图').disabled, false)
+})
+
 test('can return to the same Search Console verification step after visiting publishing', async t => {
   const url = 'https://store.pages.dev/'
   const state = { version: 1, revision: 1, account: { email: 'site@example.com' }, addresses: [url],
