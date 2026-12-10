@@ -39,6 +39,7 @@ export function registerTaskTools(server: McpServer) {
   }, data => call('mail_translation_save', data))
   server.tool('daily_suggestions_save', 'Save the suggestions for this task. In prepared.mode=append, submit only new suggestions. A successful receipt confirms the file was saved.', { ...saveSuggestionsShape, _ticket: common._ticket }, data => call('daily_suggestions_save', data))
   for (const [name, description] of [
+    ['site_refresh', 'Request a refresh of the current FTCS workspace’s Website tab after saving site changes, or when the user asks to refresh the tab. Takes no arguments.'],
     ['site_status', 'Read the current FTCS website preview and build status.'],
     ['site_preview', 'Start the FTCS-managed website preview service, or return its current state.'],
     ['site_open_preview', 'Open the verified running FTCS website preview in the built-in browser.'],

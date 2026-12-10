@@ -41,7 +41,11 @@ export default defineConfig(({ mode }) => {
 
   return {
     main: {
-      define: { __FTCS_GMAIL_CLIENT_SECRET__: JSON.stringify(pickEnv(fileEnv, 'FTCS_GMAIL_CLIENT_SECRET') || '') },
+      define: {
+        __FTCS_SEARCH_CONSOLE_CLIENT_ID__: JSON.stringify(pickEnv(fileEnv, 'FTCS_SEARCH_CONSOLE_CLIENT_ID') || ''),
+        __FTCS_SEARCH_CONSOLE_CLIENT_SECRET__: JSON.stringify(pickEnv(fileEnv, 'FTCS_SEARCH_CONSOLE_CLIENT_SECRET') || ''),
+        __FTCS_GMAIL_CLIENT_SECRET__: JSON.stringify(pickEnv(fileEnv, 'FTCS_GMAIL_CLIENT_SECRET') || ''),
+      },
       plugins: [externalizeDepsPlugin()],
       build: {
         rollupOptions: {

@@ -2,7 +2,7 @@ import { shallowRef } from 'vue'
 import { useMainViewTabs } from '../../composables/useMainViewTabs'
 import { useWorkspace } from '../../composables/useWorkspace'
 import { pendingMailTarget } from '../mailbox/mail-navigation'
-import type { DailyDestination, DailyItemRef } from '../../../shared/daily-suggestions'
+import type { DailyDestination, DailyItemRef, SiteSuggestionDestination } from '../../../shared/daily-suggestions'
 
 // The review tab can be cached while the user is acting on a suggestion at Home.
 export const unsavedReview = shallowRef<{
@@ -11,6 +11,10 @@ export const unsavedReview = shallowRef<{
 
 export const pendingRelease = shallowRef<{
   root: string; commit: Extract<DailyDestination, { kind: 'site_commit' }>
+}>()
+
+export const pendingSiteSuggestion = shallowRef<{
+  ref: DailyItemRef; target: SiteSuggestionDestination
 }>()
 
 let navigationSequence = 0
@@ -25,12 +29,15 @@ export function useDailySuggestionNavigation() {
     const valid = (product = productBefore) => current() && request === navigationSequence && activeProductId.value === product
     const target = await window.ftcs!.resolveDailySuggestionTarget(row)
     if (!valid()) return
+    if (target.kind === 'website_seo' || target.kind === 'website') {
+      pendingRelease.value = undefined
+      pendingSiteSuggestion.value = { ref: row, target }
+      await tabs.openPageTab('site')
+      return
+    }
     if (target.kind === 'library') await tabs.openPageTab('input')
     else if (target.kind === 'mailbox') await tabs.openPageTab('mailbox')
-    else if (target.kind === 'website') {
-      pendingRelease.value = undefined
-      await tabs.openPageTab('site')
-    } else if (target.kind === 'mail_message') {
+    else if (target.kind === 'mail_message') {
       const state = await window.ftcs!.mailbox.snapshot()
       if (!valid()) return
       if (state.active !== target.account_id || state.context.root !== row.workspaceContext.root)
@@ -38,6 +45,7 @@ export function useDailySuggestionNavigation() {
       pendingMailTarget.value = { context: state.context, account: target.account_id, contact: target.contact_id, message: target.message_id, suggestion: true }
       await tabs.openPageTab('mailbox')
     } else if (target.kind === 'site_commit') {
+      pendingSiteSuggestion.value = undefined
       pendingRelease.value = { root: row.workspaceContext.root, commit: target }
       await tabs.openPageTab('site')
     } else {

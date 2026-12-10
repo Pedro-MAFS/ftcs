@@ -62,6 +62,7 @@ test('agent publishes through the real snapshot and commit service', { timeout: 
   const publisher = new SitePublish(github as never, async () => ({ exe: process.execPath, source: 'test' }), () => root)
   const run = () => ({ id: '', state: 'idle' as const, message: '', log: '' })
   const actions = new SiteAgentActions({
+    refreshTab: () => {},
     snapshot: () => ({ workspaceRoot: root, sequence: 1, outputDir: 'dist', dependencies: 'not_required', install: run(), preview: run(), build: run() }),
     startPreview: () => '', stopPreview: async () => {}, build: () => '', openPreview: async () => {},
     release: readRelease, connections: async () => ({ github: true, cloudflare: true }),

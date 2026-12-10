@@ -1,3 +1,4 @@
+import type { SearchAction, SearchSnapshot } from '../../shared/search-console'
 import type { DailyAppendRef, DailyItemRef, DailyHomeList, DailyDestination, FeedbackChoice } from '../../shared/daily-suggestions'
 import type { BackgroundUpdate, CloseChoice, StartupPreferences } from '../../shared/background-preferences'
 interface CloudflareState { connected: boolean; checkFailed?: boolean; authorized?: boolean; pending?: boolean; accountId?: string; accountName?: string; accounts?: Array<{ id: string; name: string }>; message?: string }
@@ -934,7 +935,7 @@ declare global {
       installSiteDependencies: (root: string, reinstall: boolean, thenPreview: boolean) => Promise<{ ok: boolean; message?: string }>
       startSitePreview: (root: string) => Promise<{ ok: boolean; message?: string }>
       setSitePreviewAddress: (root: string, id: string, url: string) => Promise<{ ok: boolean; message?: string }>
-      openSitePreview: (root: string, id: string) => Promise<{ ok: boolean; message?: string }>
+      openSitePreview: (root: string, id: string, pageUrl?: string) => Promise<{ ok: boolean; message?: string }>
       buildSite: (root: string) => Promise<{ ok: boolean; message?: string }>
       setSiteOutput: (root: string, output: string) => Promise<{ ok: boolean; message?: string }>
       cancelSiteRun: (root: string, kind: 'install' | 'preview' | 'build', id: string) => Promise<{ ok: boolean; message?: string }>
@@ -969,6 +970,10 @@ declare global {
       getSiteSource: (root: string) => Promise<SiteSourceSnapshot>
       onSiteSource: (callback: (snapshot: SiteSourceSnapshot) => void) => () => void
       getSiteRelease: (root: string) => Promise<SiteResult<SiteRelease>>
+      getSearchPerformance: (root: string, bindingId: string) => Promise<SiteResult<import('../../shared/search-performance').SavedPerformance>>
+      getSearchConsole: (root: string) => Promise<SiteResult<SearchSnapshot>>
+      searchConsoleAction: (root: string, revision: number, action: SearchAction) => Promise<SiteResult<SearchSnapshot>>
+      onSearchConsoleChanged: (callback: (value: { root: string }) => void) => () => void
       listSiteDomains: (root: string) => Promise<SiteResult<SiteDomains>>
       addSiteDomain: (root: string, name: string, kind: 'root' | 'subdomain') => Promise<SiteResult<{ domain: PagesDomain; subdomain: string }>>
       checkSiteDomain: (root: string, name: string) => Promise<SiteResult<PagesDomain>>
@@ -976,6 +981,7 @@ declare global {
       deleteSiteDomain: (root: string, name: string) => Promise<SiteResult<{ name: string; message: string }>>
       onSiteDomainsChanged: (callback: (value: { root: string }) => void) => () => void
       getAgentSiteRelease: (root: string) => Promise<boolean>
+      onSiteRefreshRequested: (callback: (value: { root: string }) => void) => () => void
       onAgentSiteRelease: (callback: (value: { root: string; running: boolean }) => void) => () => void
       prepareSiteRelease: (root: string, id: number, branch: string, acceptReadme: boolean) => Promise<SiteResult<SitePublishPreview>>
       cancelSiteRelease: (root: string) => Promise<SiteResult<void>>

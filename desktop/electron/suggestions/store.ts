@@ -251,7 +251,7 @@ export class SuggestionAttempt {
     if (this.generation(list).state === 'ready') return receipt(list, true)
     if (this.generation(list).state !== 'running') throw new Error('建议任务已结束')
     if (!suggestionsOutcomeValid(data.outcome, data.items.length)) throw new Error('建议数量与清单结论不一致')
-    const items = await validateSuggestions(
+    const { items, skippedSeo } = await validateSuggestions(
       this.root,
       data.items,
       previousLists(this.root, this.day),
@@ -269,7 +269,9 @@ export class SuggestionAttempt {
     }
     Object.assign(this.generation(list), {
       state: 'ready',
-      outcome: items.length === 0 && data.outcome === 'has_items' ? 'nothing_due' : data.outcome,
+      outcome: items.length === 0 && data.outcome === 'has_items'
+        ? skippedSeo === data.items.length ? 'insufficient_data' : 'nothing_due'
+        : data.outcome,
       note: data.note,
       finished_at: new Date().toISOString(),
     })

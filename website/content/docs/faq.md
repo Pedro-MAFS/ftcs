@@ -16,7 +16,11 @@ FTCS 是 AI-Utills 旗下的 Windows 桌面外贸获客智能体（Agent）。�
 
 ## 独立站发布后为什么还不能通过域名访问？
 
-GitHub 推送和 Cloudflare 部署是不同步骤，请先在独立站页面检查 Pages 项目是否已关联及部署状态。自有子域名还需在 DNS 服务商按页面提示添加 CNAME，并等待 Cloudflare 验证；根域名需要先将 DNS 接入当前 Cloudflare 账号。域名状态可在「工作区独立站 → 发布与域名配置」中检查。配置未生效或请求结果不明时，先检查页面和 Cloudflare 控制台，不要反复创建。
+在「独立站 → 发布管理」检查 Pages 项目是否已关联、生产部署是否成功。自有子域名还需在 DNS 服务商按页面提示添加 CNAME，并等待 Cloudflare 验证。根域名需要先将 DNS 接入当前 Cloudflare 账号。域名状态可在「独立站 → 自有域名」中检查。
+
+## Google Search Console 显示无法读取站点地图怎么办？
+
+在「独立站 → Google SEO」核对正式网址和地图地址，打开线上 `/sitemap.xml`，确认文件中列出的是当前域名下的页面。默认模板使用 Cloudflare 构建环境里的 `SITE_URL` 生成地图，修改后需要重新部署。若使用 `*.pages.dev` 免费域名且持续读取失败，可以绑定自有域名，更新 `SITE_URL` 并重新发布，再为新网址接入 Search Console、提交地图。
 
 ## 聊天时怎样让智能体参考文件或产品画像？
 

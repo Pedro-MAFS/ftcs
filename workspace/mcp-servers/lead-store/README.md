@@ -29,6 +29,7 @@
 | `email_draft_save` | 保存/更新邮件草稿（智能体润色后） |
 | `email_draft_save_zh` | 仅写入中文对照 `subject_zh`/`body_zh`（不改外文） |
 | `email_draft_list` | 列出邮件草稿 |
+| `site_refresh` | 请求刷新当前工作区的独立站标签页，无需参数。返回 `value.requested: true` 表示已发出刷新请求。标签页未打开时，下次进入会读取最新状态 |
 | `site_status` | 查询桌面端管理的站点预览、构建状态和依赖状态 |
 | `site_preview` / `site_open_preview` | 启动预览服务 / 在内置浏览器打开已确认的预览 |
 | `site_stop_preview` | 停止预览服务；停止可能异步完成，可通过 `site_status` 查询，不会关闭浏览器标签 |
@@ -39,7 +40,7 @@
 | `site_domain_add` | 用户要求时添加 `domain_name`（完整域名）和 `domain_kind`（`root` 或 `subdomain`）；不会更改 DNS |
 | `site_domain_delete` | 用户要求时移除 `domain_name` 的 Pages 关联，不删除 DNS 记录 |
 
-站点工具不需要模型传入工作区路径；域名工具接收上述域名参数，`_ticket` 由桌面运行时注入，不应由模型填写。工具校验当前自由聊天会话、工作区和站点状态，不以 Skill 加载状态作为条件；运行中的业务任务不可使用。调用结果为 `ok` 和 `value`，失败时为 `ok: false`、`code` 和 `message`。预览、构建是异步操作，返回启动状态不代表已完成；发布工具完成后才表示推送结果已确认，Cloudflare 的上线状态仍需另行查看。首次发布须先在页面选择目标。
+站点工具不需要模型传入工作区路径；域名工具接收上述域名参数，`_ticket` 由桌面运行时注入，不应由模型填写。工具校验当前自由聊天会话、工作区和站点状态，不以 Skill 加载状态作为条件；运行中的业务任务不可使用。刷新可在项目尚未就绪时调用，以便页面识别新项目或展示修复后的状态。调用结果为 `ok` 和 `value`，失败时为 `ok: false`、`code` 和 `message`。预览、构建是异步操作，返回启动状态不代表已完成；发布工具完成后才表示推送结果已确认，Cloudflare 的上线状态仍需另行查看。首次发布须先在页面选择目标。
 
 ## 开发
 
@@ -80,6 +81,6 @@ npm test
 
 ## 工作区每日建议
 
-桌面专用建议会话用 `task_begin` 启动 `generate-daily-suggestions`，传空的 `scope` 和 `parameters`。取得 `task_id` 后调用 `daily_suggestions_save({ task_id, outcome, items, note? })`。每项包含 `action, title, basis, target, evidence`。有事项使用 `has_items`，无待办或资料不足分别使用 `nothing_due`、`insufficient_data` 和空数组。工具通过宿主会话票据请求桌面核实引用和写入当天清单。成功返回 `{ ok, date, item_count, already_saved }`；同一活动任务重复保存保留首次结果。桌面根据任务指定 `prepared.mode`。在 `append` 模式中先读取 `prepared.list_path`，只提交新增建议，回执的 `added_count` 是新增条数，`item_count` 是当日总条数。新工作区可用 `upload_product_materials` 指向 `library`，已有资料后用 `generate_product_profile` 并引用相对于 `data/library/files/` 的 `library_source.path`。其余流程动作与目标见每日建议 Skill。收到回执后调用 `task_done(succeeded)`。读取错误时直接使用 `task_done(failed)`。
+桌面专用建议会话用 `task_begin` 启动 `generate-daily-suggestions`，传空的 `scope` 和 `parameters`。取得 `task_id` 后调用 `daily_suggestions_save({ task_id, outcome, items, note? })`。每项包含 `action, title, basis, target, evidence`。有事项使用 `has_items`，无待办或资料不足分别使用 `nothing_due`、`insufficient_data` 和空数组。工具通过宿主会话票据请求桌面核实引用和写入当天清单。成功返回 `{ ok, date, item_count, already_saved }`；同一活动任务重复保存保留首次结果。桌面根据任务指定 `prepared.mode`。在 `append` 模式中先读取 `prepared.list_path`，只提交新增建议，回执的 `added_count` 是新增条数，`item_count` 是当日总条数。新工作区可用 `upload_product_materials` 指向 `library`，已有资料后用 `generate_product_profile` 并引用相对于 `data/library/files/` 的 `library_source.path`。SEO 改站建议使用 `optimize_site_seo` 和目标 `website_seo(binding_id, page_url)`，证据 `search_performance(binding_id, snapshot_id, row_id)` 须属于本轮准备的快照及目标页面。Google 同步失败时仍可保存其他业务建议。其余流程动作与目标见每日建议 Skill。收到回执后调用 `task_done(succeeded)`。读取错误时直接使用 `task_done(failed)`。
 
 邮箱气泡发起的后台会话使用 `translate-mail-message`，由桌面绑定邮件和账号。按 `task_begin` 返回的 `prepared.sections` 翻译，调用 `mail_translation_save({ task_id, blocks: [{ id, text }] })`。成功回执包含 `attempt_id` 和 `state: "ready"`；按块编号修正校验错误后可再次提交。译文保存后调用 `task_done`。

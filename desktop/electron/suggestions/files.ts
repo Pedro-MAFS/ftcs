@@ -1,3 +1,4 @@
+import { localSearchBinding } from '../search-console/service'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -38,6 +39,7 @@ const credentialPatterns = credentialNames.map(name => new RegExp('^' +
 export interface SuggestionReadScope {
   path: string
   exclude: string[]
+  seo?: { directory: string; active: string | null }
   accounts?: { directory: string; active: string | null }
 }
 
@@ -68,6 +70,15 @@ export function checkSuggestionRead(root: string, tool: string, args: Record<str
     let active: string | null = null
     try { active = activeMailAccount(root) } catch { /* no verified active mailbox */ }
     scope.accounts = { directory: accounts.split('/').slice(rel ? parts.length : 0).join('/'), active }
+  }
+  const seo = 'data/seo'
+  if (rel === seo || rel.startsWith(seo + '/') || searching && (!rel || seo.startsWith(rel + '/'))) {
+    let active: string | null = null
+    const indexOnly = tool === 'read' && parts.length === 4 && parts[3] === 'latest.json'
+    try { active = localSearchBinding(root, indexOnly)?.id ?? null } catch { /* other workflows remain available */ }
+    if (rel.startsWith(seo + '/')) {
+      if (parts[2] !== active) throw new Error('建议任务只可读取本轮绑定站点的搜索表现')
+    } else scope.seo = { directory: seo.split('/').slice(rel ? parts.length : 0).join('/'), active }
   }
   if (searching) {
     const glob = tool === 'glob' ? args.pattern : args.include

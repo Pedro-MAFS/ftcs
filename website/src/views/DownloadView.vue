@@ -30,7 +30,7 @@ function hasAnyMirror(mirrors: DownloadMirror[]): boolean {
       <div class="container">
         <h1>下载外贸获客桌面智能体</h1>
         <p>
-          FTCS 是跑在本机的 Windows 外贸获客系统。下载安装包即可体验产品画像、多渠道找客、开发信审核、微信式工作区邮箱、「今日工作」建议与一句话建独立站。
+          FTCS 是运行在 Windows 上的外贸工作台。你可以从产品资料出发寻找买家、审核开发信、翻译往来邮件，也可以搭建独立站，结合 Google 搜索表现查看每日优化建议。
         </p>
         <p>
           <RouterLink to="/">← 返回了解外贸获客智能体</RouterLink>

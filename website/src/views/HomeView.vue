@@ -32,7 +32,7 @@ const showcaseTabs: ShowcaseTab[] = [
   {
     id: 'daily',
     tab: '今日工作与定时',
-    badge: 'v0.6.6 新特性',
+    badge: '每日建议',
     title: '晚上挂机自动获客，早上打开电脑直接看“今日工作”',
     desc: '在电脑托盘后台按定时计划完成获客探索与线索评分；次日 07:00 自动结合邮箱来信与待审草稿生成待办清单，一上班直达高优先商机。',
     bullets: [
@@ -118,11 +118,11 @@ const showcaseTabs: ShowcaseTab[] = [
   {
     id: 'inbox',
     tab: '微信式工作区邮箱',
-    badge: 'v0.6.4 闭环',
+    badge: '邮件翻译',
     title: '像聊天软件一样管理外贸往来邮件，不再漏回询盘',
-    desc: '接入企业邮箱或 Gmail，左侧按联系人聚合会话与未读提醒，右侧按时间线展示完整往来，支持引用客户询价直接附报价单回复。',
+    desc: '按联系人查看往来邮件和未读提醒。收到外语询盘时，点击翻译，在原文下方对照中文核对报价与交期。',
     bullets: [
-      '与传统杂乱收件箱告别，同客户多封往来聚合为一条时间线',
+      '来信和已发邮件都能逐封翻译，翻译时可以继续阅读',
       '从开发信发出到客户回信、报价跟进，全记录留在本机硬盘',
       '支持引用某条消息直接回复，重要询盘不埋没、不遗漏',
     ],
@@ -137,13 +137,13 @@ const showcaseTabs: ShowcaseTab[] = [
   {
     id: 'site',
     tab: '一句话建独立站',
-    badge: '被动承接',
+    badge: 'Google SEO',
     title: '发完开发信老外会查官网？用现有资料一句话建外贸独立站',
-    desc: '无需花几万找外包，直接复用已录入的产品资料与卖点，通过对话生成、预览并发布英文外贸独立站，主动开发与自然流量双引擎运转。',
+    desc: '用已有产品资料生成、预览并发布英文独立站。接入 Google Search Console 后，查看买家搜了哪些词、点进了哪些产品页。',
     bullets: [
       '复用已有产品画像与图片，符合海外买家浏览习惯',
       '改文案、上新品像聊天一样简单，随时配合新品节奏更新',
-      '开发信附专业独立站提升信任度，长期沉淀海外搜索询盘',
+      '从「今日工作」打开 SEO 建议，确认修改要求后交给智能体',
     ],
     images: [
       {
@@ -283,17 +283,17 @@ const channels = [
     </section>
 
     <!-- =====================================================
-         Section 2 · v0.6.6 实机界面一览（交互 Tab 展示全套新截图）
+         Section 2 · 实机界面一览
     ===================================================== -->
     <section id="showcase" class="section showcase-section">
       <div class="container">
         <div class="section__head section__head--split">
           <div>
-            <p class="section__eyebrow">v{{ siteConfig.version }} 实机界面一览</p>
+            <p class="section__eyebrow">实机界面一览</p>
             <h2 class="section__title">不止找线索，是一整套跑在本机的外贸工作台。</h2>
           </div>
           <p class="section__desc">
-            点击切换真实软件界面，所有截图来自最新版本实机运行（点击大图可放大查看）。
+            切换标签查看各项功能，点击截图可放大查看。
           </p>
         </div>
 
@@ -565,7 +565,7 @@ const channels = [
     </section>
 
     <!-- =====================================================
-         Section 6 · 常见问题（已同步 v0.6.6 最新口径）
+         Section 6 · 常见问题
     ===================================================== -->
     <section id="faq" class="section section--inverse">
       <div class="container faq-grid">

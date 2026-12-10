@@ -66,7 +66,7 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
         const identity: ToolIdentity = { sessionID, callID, tool }
         if (req.url === '/guard') {
           const guard = receiver().guardSuggestionTool?.(identity, body.args ?? {}, body.restricted === true)
-          if (guard?.scope && body.scopeVersion !== 1) throw new Error('请重启 FTCS 以同步工作区读取规则')
+          if (guard?.scope && body.scopeVersion !== 2) throw new Error('请重启 FTCS 以同步工作区读取规则')
           return reply(200, guard ?? { restricted: false })
         }
         if (tool === 'bash' || tool === 'shell') {
@@ -106,7 +106,7 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
         return reply(200, await handler.saveSuggestions(ticket.identity, request))
       }
       if (req.url === '/site_execute') {
-        if (!['site_status', 'site_preview', 'site_open_preview', 'site_stop_preview', 'site_build', 'site_publish', 'site_domains_list', 'site_domain_check', 'site_domain_add', 'site_domain_delete'].includes(request.name) || !receiver().siteTool) throw new Error('未知站点操作')
+        if (!['site_refresh', 'site_status', 'site_preview', 'site_open_preview', 'site_stop_preview', 'site_build', 'site_publish', 'site_domains_list', 'site_domain_check', 'site_domain_add', 'site_domain_delete'].includes(request.name) || !receiver().siteTool) throw new Error('未知站点操作')
         if (request.domain_name !== ticket.args.domain_name || request.domain_kind !== ticket.args.domain_kind) throw new Error('站点工具参数与会话授权不匹配')
         receiver().authorize(ticket.identity, ticket.args)
         const value = await receiver().siteTool!(ticket.identity, request.name, ticket.args)

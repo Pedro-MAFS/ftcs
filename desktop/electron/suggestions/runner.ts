@@ -34,6 +34,7 @@ export class DailySuggestionRunner {
     private readonly lifecycle: TaskLifecycle,
     private readonly changed: () => void = () => {},
     private readonly recordStartup?: (task: TaskRecord) => void,
+    private readonly syncWorkspaceData?: (root: string, signal: AbortSignal) => Promise<void>,
   ) {}
   get currentDay() {
     return this.run?.attempt.root === this.getRoot() ? this.run.attempt.day : undefined
@@ -282,6 +283,13 @@ export class DailySuggestionRunner {
   private async execute(run: Run): Promise<SuggestionResult> {
     let reason = '建议会话结束时尚未保存清单'
     try {
+      try {
+        await this.syncWorkspaceData?.(run.attempt.root, AbortSignal.any([run.abort.signal, AbortSignal.timeout(32000)]))
+      } catch (error) {
+        if (!run.abort.signal.aborted) console.warn('[ftcs:suggestions] 工作区数据同步未完成', error)
+      }
+      run.abort.signal.throwIfAborted()
+      if (run.attempt.root !== this.getRoot()) throw new Error('工作区已变更')
       const created = await run.client.session.create(
         {
           title: '生成今日工作建议',

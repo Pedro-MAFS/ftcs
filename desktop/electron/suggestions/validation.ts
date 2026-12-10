@@ -1,3 +1,6 @@
+import { localSearchBinding } from '../search-console/service'
+import { periods, readSnapshot, savedPerformance } from '../search-console/performance'
+import type { PerformanceReport } from '../../shared/search-performance'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -31,6 +34,7 @@ const targetKinds = {
   draft_outreach: 'lead',
   connect_mailbox: 'mailbox',
   manage_website: 'website',
+  optimize_site_seo: 'website_seo',
   reply_to_mail: 'mail_message',
   follow_up_commitment: 'mail_message',
   review_outreach_draft: 'outreach_draft',
@@ -241,8 +245,42 @@ function verify(
   }
 }
 
+function seoDestination(root: string, item: SuggestionInput, cache: Map<string, PerformanceReport>) {
+  const target = item.target
+  const binding = localSearchBinding(root)
+  if (target.kind !== 'website_seo' || !binding || binding.id !== target.binding_id)
+    throw new Error('站点绑定已变化，请重新生成建议')
+  const url = new URL(target.page_url)
+  if (url.origin !== new URL(binding.productionUrl).origin || !url.href.startsWith(binding.productionUrl) || url.username || url.password)
+    throw new Error('目标页面不属于当前正式站点')
+  const evidence = refs(item).filter(ref => ref.kind === 'search_performance')
+  if (!evidence.length) throw new Error('请引用目标页面的搜索表现记录')
+  const lines = evidence.map(ref => {
+    if (binding.id !== ref.binding_id) throw new Error('搜索证据属于其他站点')
+    let report = cache.get(ref.snapshot_id)
+    if (!report) {
+      report = readSnapshot(root, binding, ref.snapshot_id)
+      cache.set(ref.snapshot_id, report)
+    }
+    const page = report.pages.find(row => row.key === target.page_url)
+    const row = page?.id === ref.row_id ? page : page?.queries?.find(q => q.id === ref.row_id)
+    if (!row) throw new Error('快照中的证据行与目标页面不匹配')
+    const metrics = (m: typeof row.current) => m ? m.impressions + ' 次展示、' + m.clicks + ' 次点击、点击率 ' +
+      (m.ctr * 100).toFixed(2) + '%、平均排名 ' + m.position.toFixed(1) : '无返回数据'
+    return row.key + ' · ' + report.periods.map((period, i) =>
+      period.startDate + ' 至 ' + period.endDate + '：' + metrics(i ? row.previous : row.current)).join('；')
+  })
+  const materials = refs(item).filter(ref => ref.kind === 'library_source' || ref.kind === 'profile').map(ref =>
+    ref.kind === 'library_source' ? 'data/library/files/' + ref.path : 'data/products/' + ref.product_id + '/profile.json')
+  const prompt = ['请使用 build-website 修改当前工作区的独立站。', '目标页面：' + target.page_url,
+    '修改要求：' + item.title, '建议依据：' + item.basis, ...lines, ...materials,
+    '请核对业务资料后修改本地源码，保留现有页面路径。发布由我确认。'].join('\n')
+  return { ...target, title: item.title, basis: item.basis, prompt }
+}
+
 export async function resolveDestination(root: string, item: SuggestionInput): Promise<DailyDestination> {
   if (targetKinds[item.action] !== item.target.kind) throw new Error('建议目标与动作不匹配')
+  if (item.target.kind === 'website_seo') return seoDestination(root, item, new Map())
   const target = item.action === 'check_site_release'
     ? refs(item).find((ref): ref is Extract<SuggestionReference, { kind: 'site_commit' }> => ref.kind === 'site_commit')
     : item.target
@@ -261,6 +299,11 @@ export async function resolveDestination(root: string, item: SuggestionInput): P
     }
     throw error
   }
+  if (target.kind === 'website') {
+    const prompt = ['请使用 build-website 检查当前工作区的独立站并实施以下建议。', item.title,
+      item.basis, '请先在本地完成修改并预览，发布由我确认。'].join('\n')
+    return { ...target, title: item.title, basis: item.basis, prompt }
+  }
   return target
 }
 
@@ -273,14 +316,28 @@ export async function validateSuggestions(
 ) {
   const candidates = Array.from(items.entries()).filter(([, item]) => !existing.some(old =>
     old.action === item.action && JSON.stringify(old.target) === JSON.stringify(item.target) && repeatsEvidence(item, old)))
-  const allRefs = candidates.flatMap(([, item]) => [item.target, ...refs(item)])
+  const unique = new Map<string, SuggestionInput>()
+  const snapshots = new Map<string, PerformanceReport>()
+  let currentReport: PerformanceReport | undefined
+  if (candidates.some(([, item]) => item.action === 'optimize_site_seo')) {
+    try {
+      const binding = localSearchBinding(root)
+      const saved = binding && savedPerformance(root, binding)
+      if (saved?.report && ['ready', 'partial'].includes(saved.latest?.status ?? '') &&
+          saved.report.periods[0].endDate === periods(new Date(through))[0].endDate) {
+        currentReport = saved.report
+        snapshots.set(currentReport.id, currentReport)
+      }
+    } catch { /* unreadable search data must not block other suggestions */ }
+  }
+  const eligible = candidates.filter(([, item]) => item.action !== 'optimize_site_seo' || currentReport)
+  const allRefs = eligible.flatMap(([, item]) => [item.target, ...refs(item)])
   const mail = await findMessages(
     root,
     allRefs.filter((r): r is MailRef => r.kind === 'mail_message'),
     through,
   )
-  const unique = new Map<string, SuggestionInput>()
-  for (const [index, item] of candidates) {
+  for (const [index, item] of eligible) {
     const base = 'items[' + index + ']'
     if (targetKinds[item.action] !== item.target.kind)
       throw new InvalidReference(base + '.target', '业务动作与页面目标不匹配')
@@ -288,6 +345,14 @@ export async function validateSuggestions(
       throw new InvalidReference(base + '.evidence', '请引用要生成画像的资料库文件或网站书签')
     if (item.action === 'check_site_release' && !refs(item).some((ref) => ref.kind === 'site_commit'))
       throw new InvalidReference(base + '.evidence', '请引用对应的站点提交')
+    const searchRefs = refs(item).filter(ref => ref.kind === 'search_performance')
+    if (item.target.kind === 'website_seo' || searchRefs.length) {
+      if (item.action !== 'optimize_site_seo' || !currentReport ||
+          searchRefs.some(ref => ref.binding_id !== currentReport.bindingId || ref.snapshot_id !== currentReport.id))
+        throw new InvalidReference(base + '.evidence', '请重新读取当前站点 latest.json 所指向的快照')
+      try { seoDestination(root, item, snapshots) }
+      catch (error) { throw new InvalidReference(base + '.evidence', error instanceof Error ? error.message : '搜索表现不可用') }
+    }
     const check = (ref: SuggestionReference, field: string) => {
       try {
         if ('product_id' in item.target && 'product_id' in ref && ref.product_id !== item.target.product_id)
@@ -313,5 +378,5 @@ export async function validateSuggestions(
           throw new InvalidReference('items', '用户已完成该事项，请核对新事实或移除该项')
       }
     }
-  return [...unique.values()]
+  return { items: [...unique.values()], skippedSeo: candidates.length - eligible.length }
 }

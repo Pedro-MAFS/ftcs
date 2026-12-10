@@ -1,3 +1,4 @@
+import type { SearchAction } from '../shared/search-console'
 import type { BackgroundUpdate, CloseChoice, StartupPreferences } from '../shared/background-preferences'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from './ipc/types'
@@ -145,6 +146,14 @@ const api = {
     return () => ipcRenderer.removeListener(IPC.SITE_SOURCE_EVENT, listener)
   },
   getSiteRelease: (root: string): Promise<{ ok: true; value: ReleaseRecord } | { ok: false; message: string }> => ipcRenderer.invoke(IPC.SITE_RELEASE_GET, root),
+  getSearchPerformance: (root: string, bindingId: string) => ipcRenderer.invoke(IPC.SEARCH_PERFORMANCE_GET, root, bindingId),
+  getSearchConsole: (root: string) => ipcRenderer.invoke(IPC.SEARCH_CONSOLE_GET, root),
+  searchConsoleAction: (root: string, revision: number, action: SearchAction) => ipcRenderer.invoke(IPC.SEARCH_CONSOLE_ACTION, root, revision, action),
+  onSearchConsoleChanged: (callback: (value: { root: string }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: { root: string }) => callback(value)
+    ipcRenderer.on(IPC.SEARCH_CONSOLE_EVENT, listener)
+    return () => ipcRenderer.removeListener(IPC.SEARCH_CONSOLE_EVENT, listener)
+  },
   listSiteDomains: (root: string) => ipcRenderer.invoke(IPC.SITE_DOMAINS_LIST, root),
   addSiteDomain: (root: string, name: string, kind: 'root' | 'subdomain') => ipcRenderer.invoke(IPC.SITE_DOMAINS_ADD, root, name, kind),
   checkSiteDomain: (root: string, name: string) => ipcRenderer.invoke(IPC.SITE_DOMAINS_CHECK, root, name),
@@ -154,6 +163,11 @@ const api = {
     const listener = (_event: unknown, value: { root: string }) => callback(value)
     ipcRenderer.on(IPC.SITE_DOMAINS_EVENT, listener)
     return () => ipcRenderer.removeListener(IPC.SITE_DOMAINS_EVENT, listener)
+  },
+  onSiteRefreshRequested: (callback: (value: { root: string }) => void): (() => void) => {
+    const listener = (_event: unknown, value: { root: string }) => callback(value)
+    ipcRenderer.on(IPC.SITE_REFRESH_REQUESTED, listener)
+    return () => ipcRenderer.removeListener(IPC.SITE_REFRESH_REQUESTED, listener)
   },
   getAgentSiteRelease: (root: string): Promise<boolean> => ipcRenderer.invoke(IPC.SITE_AGENT_RELEASE_GET, root),
   onAgentSiteRelease: (callback: (value: { root: string; running: boolean }) => void): (() => void) => {
@@ -185,7 +199,7 @@ const api = {
   installSiteDependencies: (root: string, reinstall: boolean, thenPreview: boolean): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.SITE_RUNTIME_INSTALL, root, reinstall, thenPreview),
   startSitePreview: (root: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.SITE_RUNTIME_PREVIEW, root),
   setSitePreviewAddress: (root: string, id: string, url: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.SITE_RUNTIME_ADDRESS, root, id, url),
-  openSitePreview: (root: string, id: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.SITE_RUNTIME_OPEN, root, id),
+  openSitePreview: (root: string, id: string, pageUrl?: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.SITE_RUNTIME_OPEN, root, id, pageUrl),
   buildSite: (root: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.SITE_RUNTIME_BUILD, root),
   setSiteOutput: (root: string, output: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.SITE_RUNTIME_OUTPUT, root, output),
   cancelSiteRun: (root: string, kind: RunKind, id: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.SITE_RUNTIME_CANCEL, root, kind, id),
