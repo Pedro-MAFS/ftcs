@@ -13,6 +13,17 @@ export const CHANGELOG_STARTED_AT = '0.5.0'
  */
 export const changelogReleases: ChangelogRelease[] = [
   {
+    version: '0.6.7',
+    releasedAt: '2026-12-10',
+    title: 'FTCS Desktop 0.6.7',
+    notes: [
+      '独立站按步骤引导发布和绑定域名。接入 Google Search Console，查看买家搜索词，从今日工作获取 SEO 优化建议。',
+      '往来邮件可逐封翻译，原文和中文对照阅读。',
+      '今日工作会参考你填写的「不适用」原因，判断是否再次推荐。',
+      '修复重复启动 FTCS 时无法唤回已有窗口的问题。',
+    ],
+  },
+  {
     version: '0.6.6',
     releasedAt: '2026-12-01',
     title: 'FTCS Desktop 0.6.6',
