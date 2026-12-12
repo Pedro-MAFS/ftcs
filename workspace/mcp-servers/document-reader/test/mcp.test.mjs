@@ -4,7 +4,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { pathToFileURL } from 'node:url'
 import { zipSync, strToU8 } from 'fflate'
 import { randomUUID } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -15,7 +14,7 @@ import { TaskContext } from '../../../config/opencode/task-context.mjs'
 import { openTaskBridge } from '../../../../desktop/electron/tasks/bridge.ts'
 import { documentAccess } from '../../../../desktop/electron/opencode/document-access.ts'
 
-async function start(t, vision = true, converter = process.env.FTCS_LIBREOFFICE_PATH) {
+async function start(t, vision = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-doc-'))
   // Reproduce a synced workspace: no access to the package's node_modules.
   const entry = path.join(root, 'dist', 'mcp.js')
@@ -43,8 +42,7 @@ async function start(t, vision = true, converter = process.env.FTCS_LIBREOFFICE_
   const hook = await TaskContext()
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: [entry], cwd: root,
-    env: { FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_DOCUMENT_VISION: vision ? '1' : '0',
-      FTCS_LIBREOFFICE_PATH: converter || '' },
+    env: { FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_DOCUMENT_VISION: vision ? '1' : '0' },
   }))
   const call = async (name, file_path, params = {}, expectedError = null) => {
     const args = { file_path, ...params }
@@ -127,13 +125,17 @@ test('text-only models receive offline OCR, never a PNG or false evidence on emp
   assert.equal(reads(), 1)
 })
 
-test('missing legacy converter explains the dependency and never reads a sidecar', async t => {
-  const { folder, call, reads } = await start(t, true, path.join(os.tmpdir(), randomUUID()))
-  const file = path.join(folder, '规格.doc')
-  fs.writeFileSync(file, 'legacy')
-  fs.writeFileSync(file + '.txt', 'old')
-  await call('document_render', file, {}, /LibreOffice/)
-  await call('document_read', file, {}, /LibreOffice/)
+test('all document tools reject legacy originals with a format-specific conversion hint', async t => {
+  const { folder, call, reads } = await start(t)
+  for (const ext of ['doc', 'XLS', 'Ppt']) {
+    const file = path.join(folder, '规格.' + ext)
+    fs.writeFileSync(file, 'legacy')
+    fs.writeFileSync(file + '.txt', 'old')
+    for (const name of ['document_info', 'document_read', 'document_search', 'document_render']) {
+      const args = name === 'document_search' ? { query: 'old' } : {}
+      await assert.rejects(call(name, file, args), new RegExp('另存为 \\.' + ext.toLowerCase() + 'x'))
+    }
+  }
   assert.equal(reads(), 0)
 })
 
@@ -235,25 +237,5 @@ test('OfficeCLI real documents: headings, tables, sheets, sparse prices and slid
     assert.equal(slide.page, 2)
     assert.match(slide.ocr.text, /SF.?3/i)
     await call('document_render', ppt, { page: 10 }, /越界/)
-  }
-  if (process.env.FTCS_LIBREOFFICE_PATH) {
-    for (const [file, ext, needle] of [[word, 'doc', 'MOQ'], [excel, 'xls', 'SF-3'], [ppt, 'ppt', 'SF-3']]) {
-      const profile = pathToFileURL(path.join(folder, 'lo-test')).href
-      execFileSync(process.env.FTCS_LIBREOFFICE_PATH, ['-env:UserInstallation=' + profile, '--headless',
-        '--convert-to', ext, '--outdir', folder, file], { windowsHide: true, timeout: 30000 })
-      const old = file.slice(0, -1)
-      const original = fs.readFileSync(old)
-      const result = await call('document_search', old, { query: needle })
-      assert.equal(result.converted_by, 'LibreOffice')
-      assert.equal(result.original_format, ext)
-      assert.ok(result.entries.some(b => b.text.includes(needle)), JSON.stringify(result).slice(0, 500))
-      if (ext === 'doc') {
-        const contents = await call('document_read', old)
-        assert.ok(contents.entries.some(b => b.type === 'table' && b.text.includes('22mm')))
-      }
-      assert.deepEqual(fs.readFileSync(old), original)
-      if (ext === 'ppt' && process.env.FTCS_TEST_OFFICE_RENDER)
-        assert.ok((await call('document_render', old, { page: 2 })).png)
-    }
   }
 })

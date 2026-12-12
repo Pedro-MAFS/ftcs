@@ -18,6 +18,7 @@ import { RUNTIME_NOT_READY } from '../../config/user-facing'
 import { showToast } from '../../composables/useToast'
 import { useWorkspace } from '../../composables/useWorkspace'
 import { useWorkspaceLayout } from '../../composables/useWorkspaceLayout'
+import { isLegacyOfficeFile, legacyOfficeHint } from '../library/library-office'
 import type { ChatReferenceView } from '../../types/electron'
 import { filterMentionCandidates, findMentionQuery, listMentionCandidates, replaceMentionQuery, type MentionCandidate, type MentionQuery } from './composer-references'
 import {
@@ -88,10 +89,25 @@ const mentionIndex = ref(0)
 const visibleMentions = computed(() => filterMentionCandidates(mentionCandidates.value, mentionQuery.value?.query || ''))
 let mentionRequest = 0
 
+function addReferences(items: ChatReferenceView[]) {
+  const skipped: ChatReferenceView[] = []
+  for (const item of items) {
+    if ((item.kind === 'local' || item.kind === 'library') && isLegacyOfficeFile(item.detail)) {
+      skipped.push(item)
+    } else {
+      references.value.push(item)
+    }
+  }
+  if (skipped.length) {
+    void window.ftcs?.discardAgentReferences?.(skipped.map(item => item.id))
+    composerHint.value = `已跳过 ${skipped.length} 个文件。${legacyOfficeHint(skipped.map(item => item.detail))}`
+  }
+}
+
 async function pickReferences() {
   if (selectingReference.value || !window.ftcs?.pickAgentReferences) return
   selectingReference.value = true; composerHint.value = ''
-  try { references.value.push(...await window.ftcs.pickAgentReferences()) }
+  try { addReferences(await window.ftcs.pickAgentReferences()) }
   catch (error) { composerHint.value = error instanceof Error ? error.message : '无法选择文件，请重试。' }
   finally { selectingReference.value = false; focusComposer() }
 }
@@ -126,7 +142,7 @@ async function chooseMention(candidate: MentionCandidate) {
   selectingReference.value = true; composerHint.value = ''
   try {
     const selected = await window.ftcs.addAgentReference({ kind: candidate.kind, value: candidate.value })
-    references.value.push(selected)
+    addReferences([selected])
     agentPrompt.value = replaceMentionQuery(agentPrompt.value, query)
     mentionQuery.value = null
     await nextTick()

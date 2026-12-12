@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   classifyInputFile,
+  legacyOfficeMessage,
+  OFFICE_EXTENSIONS,
   getFileExtension,
 } from "./file-types.js";
 import {
@@ -20,7 +22,12 @@ test("classifyInputFile handles supported, image, pdf, and legacy Office files",
   assert.equal(classifyInputFile("photo.jpg"), "image");
   assert.equal(classifyInputFile("catalog.pdf"), "pdf");
   for (const ext of ["DOCX", "pptx", "xlsx"]) assert.equal(classifyInputFile("file." + ext), "office");
-  assert.equal(classifyInputFile("legacy.doc"), "office");
+  for (const ext of ["doc", "XLS", "Ppt"]) {
+    const file = "legacy." + ext;
+    assert.equal(classifyInputFile(file), "special");
+    assert.ok(legacyOfficeMessage(file).includes("另存为 ." + ext.toLowerCase() + "x"));
+    assert.equal(OFFICE_EXTENSIONS.has("." + ext.toLowerCase()), false);
+  }
   assert.equal(classifyInputFile("image.bin"), "unknown");
 });
 

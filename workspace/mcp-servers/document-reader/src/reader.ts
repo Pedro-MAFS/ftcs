@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { open, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { convertLegacy, converterPath, officeJob, officeScreenshot } from './office.js'
+import { officeJob, officeScreenshot } from './office.js'
 import type { RenderJob, Rendered } from './render.js'
-import type { Document, Format } from './parse.js'
+import type { Document } from './parse.js'
 import { queryDocument, type Operation, type Query } from './query.js'
 
 export type Grant = {
@@ -85,16 +85,14 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
   if (active >= 2) throw new Error('已有两个文档正在读取，请稍后重试。')
   active++
   try {
-    const originalFormat = path.extname(grant.file).slice(1).toLowerCase()
-    const legacy = ['doc', 'xls', 'ppt'].includes(originalFormat)
-    const format = (legacy ? originalFormat + 'x' : originalFormat) as Format
-    const converter = legacy ? converterPath() : undefined
-    if (legacy && !converter) throw new Error('旧版 Office 需要本机安装 LibreOffice，或请另存为 DOCX、XLSX、PPTX 后重新选择。')
-    const conversion = legacy ? { original_format: originalFormat, converted_by: 'LibreOffice' } : {}
+    const format = path.extname(grant.file).slice(1).toLowerCase()
+    if (format === 'doc' || format === 'xls' || format === 'ppt')
+      throw new Error(`不支持旧版 .${format} 文件，请先另存为 .${format}x 后重新选择。`)
+    if (format !== 'pdf' && format !== 'docx' && format !== 'xlsx' && format !== 'pptx')
+      throw new Error('请指定 PDF、DOCX、XLSX 或 PPTX 原件。')
     const pdf = format === 'pdf'
     if (!pdf && !grant.officeCli) throw new Error('未安装 OfficeCLI，请在 FTCS 环境设置中安装后重试。')
     const bytes = await original(grant, signal)
-    const officeBytes = () => converter && format !== 'pdf' ? convertLegacy(bytes, format, converter, signal) : bytes
     const vision = process.env.FTCS_DOCUMENT_VISION === '1'
     if (name === 'document_render') {
       const { page, crop, sheet, range, mode = 'image' } = args
@@ -102,7 +100,7 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
         throw new Error('crop 区域超出页面范围。')
       if (format !== 'xlsx' && (sheet || range)) throw new Error('仅 Excel 支持 sheet 和 range。')
       const image = vision && mode !== 'ocr'
-      const source = pdf ? bytes : await officeScreenshot(format, await officeBytes(), grant.officeCli!, args, signal)
+      const source = pdf ? bytes : await officeScreenshot(format, bytes, grant.officeCli!, args, signal)
       const { png, ...rendered } = await parse({
         format: 'render', source: pdf ? 'pdf' : 'png', bytes: source, options: args, image, ocr: !vision || mode !== 'image',
       }, signal)
@@ -111,7 +109,7 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
         hasText: !!rendered.ocr?.text,
         hasImage: !!png && !rendered.blank,
         result: {
-          file_path: args.file_path, format, ...conversion, ...rendered, crop, image,
+          file_path: args.file_path, format, ...rendered, crop, image,
           ...(format === 'xlsx' ? { sheet, range } : { page: page ?? 1 }),
           notice: [
             rendered.blank && '本页或选区为空白，请检查位置。',
@@ -128,12 +126,12 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
     const digest = createHash('sha256').update(bytes).digest('hex')
     const info = name === 'document_info'
     const parser = pdf ? 'docutext-1.2.1' : [grant.officeCli, (await stat(grant.officeCli!)).mtimeMs]
-    const key = JSON.stringify([grant.temporary ? grant.session : '', digest, originalFormat, converter, parser, pdf && [args.start, args.end, info]])
+    const key = JSON.stringify([grant.temporary ? grant.session : '', digest, format, parser, pdf && [args.start, args.end, info]])
     let doc = cache.get(key)?.doc
     if (!doc) {
       const job: ParseJob = pdf
         ? { format, bytes, start: args.start, end: args.end, info }
-        : await officeJob(format, await officeBytes(), grant.officeCli!, signal)
+        : await officeJob(format, bytes, grant.officeCli!, signal)
       doc = await parse(job, signal)
       signal.throwIfAborted()
       if (!doc.blocks.some(b => b.issue === '本页解析失败')) remember(key, doc)
@@ -142,7 +140,7 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
     const unit = format === 'xlsx' ? 'range' : format === 'pptx' ? 'slide' : 'page'
     return {
       hasText: response.hasText, image: undefined, hasImage: false,
-      result: { ...response.result, ...conversion, ...(info ? { render: { image: vision, ocr: true, unit } } : {}) },
+      result: { ...response.result, ...(info ? { render: { image: vision, ocr: true, unit } } : {}) },
     }
   } finally {
     active--

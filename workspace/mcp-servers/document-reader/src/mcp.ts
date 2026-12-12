@@ -42,7 +42,7 @@ function call(name: Operation) {
 async function start() {
   const server = new McpServer({ name: 'document-reader', version: '0.1.0' })
   const base = {
-    file_path: z.string().min(1).max(4096).describe('工作区原件路径或本会话用户选择的附件绝对路径'),
+    file_path: z.string().min(1).max(4096).describe('工作区原件路径或本会话用户选择的附件绝对路径。仅支持 PDF、DOCX、XLSX、PPTX。旧版 Office 请用户先另存为对应新版格式。'),
     cursor: z.string().max(80).optional().describe('续查时传上次的 next_cursor，其他参数保持不变'),
     _ticket: z.string().optional().describe('桌面自动注入，请省略'),
   }
@@ -57,7 +57,7 @@ async function start() {
   server.tool('document_search', '在原件的可提取文字中搜索字面词，返回位置、上下文及无法搜索的部分。继续到 next_cursor 为空才完成当前范围。', {
     ...fields, query: z.string().trim().min(1).max(256).describe('型号、术语或短句，不区分大小写'),
   }, call('document_search'))
-  server.tool('document_read', '读取 PDF、Word、PowerPoint 或 Excel（含旧格式） 的文字与表格。可指定范围，长结果使用 next_cursor 续读。Excel 空单元格省略，保留原坐标。', fields, call('document_read'))
+  server.tool('document_read', '读取 PDF、DOCX、PPTX 或 XLSX 的文字与表格。可指定范围，长结果使用 next_cursor 续读。Excel 空单元格省略，保留原坐标。', fields, call('document_read'))
   server.tool('document_render', '查看图表、嵌图、扫描件或核对版面。每次一页，Excel 用 sheet 和 range。默认返回 PNG，纯文字模型自动改用本机 OCR。OCR 可能误识别，请核实关键字段。', {
     file_path: base.file_path, _ticket: base._ticket,
     page: z.number().int().min(1).max(100000).optional().describe('PDF 文件页、PPT 幻灯片或 Word 模拟分页，默认第 1 页。Excel 请省略'),

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { classifyInputFile } from '../../../workspace/mcp-servers/lead-store/src/file-types'
+import { classifyInputFile, legacyOfficeMessage } from '../../../workspace/mcp-servers/lead-store/src/file-types'
 import { readWebsiteBookmark } from '../library/library-website'
 
 export type SourceInput =
@@ -104,6 +104,10 @@ export async function copyLibrarySourcesToInputs(
       }
 
       const kind = classifyInputFile(safe)
+      if (kind === 'special') {
+        skipped.push(`${rel}（${legacyOfficeMessage(safe)}）`)
+        continue
+      }
       if (kind === 'unknown') {
         skipped.push(`${rel}（当前不支持该格式）`)
         continue

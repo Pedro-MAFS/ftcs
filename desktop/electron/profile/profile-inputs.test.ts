@@ -183,11 +183,29 @@ describe('copyLibrarySourcesToInputs', () => {
     assert.deepEqual(copied.skipped, [])
   })
 
+  it('skips legacy Office with conversion guidance and keeps the other inputs', async () => {
+    const root = makeRoot()
+    const filesRoot = path.join(root, 'files')
+    const inputsDir = path.join(root, 'inputs')
+    const names = ['旧说明.doc', '历史报价.XLS', '旧介绍.ppt', '画册.pdf']
+    for (const name of names) writeFile(path.join(filesRoot, name), name)
+    const copied = await copyLibrarySourcesToInputs('prod_1', inputsDir, filesRoot, [], names)
+    assert.deepEqual(copied.inputFiles, ['data/products/prod_1/inputs/画册.pdf'])
+    assert.deepEqual(copied.sourceInputs, [{ type: 'file', library_path: '画册.pdf' }])
+    assert.deepEqual(fs.readdirSync(inputsDir), ['画册.pdf'])
+    assert.equal(copied.skipped.length, 3)
+    for (const [i, extension] of ['docx', 'xlsx', 'pptx'].entries()) {
+      assert.ok(copied.skipped[i].includes(names[i]))
+      assert.ok(copied.skipped[i].includes('另存为 .' + extension))
+      assert.equal(fs.readFileSync(path.join(filesRoot, names[i]), 'utf8'), names[i])
+    }
+  })
+
   it('preserves all document originals without invoking parsers or creating derived files', async () => {
     const root = makeRoot()
     const filesRoot = path.join(root, 'files')
     const inputsDir = path.join(root, 'inputs')
-    const names = ['说明.docx', '报价.XLSX', '介绍.pptx', '扫描件.pdf', '普通资料.txt', '旧说明.doc', '历史报价.XLS', '旧介绍.ppt']
+    const names = ['说明.docx', '报价.XLSX', '介绍.pptx', '扫描件.pdf', '普通资料.txt']
     for (const name of names) writeFile(path.join(filesRoot, '中文', name), name)
     const copied = await copyLibrarySourcesToInputs('prod_1', inputsDir, filesRoot, [], names.map(n => '中文/' + n))
     assert.deepEqual(copied.skipped, [])

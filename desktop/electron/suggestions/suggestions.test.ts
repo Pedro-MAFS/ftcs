@@ -105,6 +105,8 @@ test('new workspace recommendations can advance from uploading materials to gene
   await assert.rejects(generate('目录/产品介绍.pdf'))
   const dir = path.join(root, 'data/library/files/目录')
   fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, '旧报价.XLS'), 'fixture')
+  await assert.rejects(generate('目录/旧报价.XLS'), /请选择可用于生成画像/)
   fs.writeFileSync(path.join(dir, '产品介绍.pdf'), 'fixture')
   assert.equal((await generate('目录/产品介绍.pdf')).item_count, 1)
   assert.deepEqual(await resolveDestination(root, next.current().items[0]), library)

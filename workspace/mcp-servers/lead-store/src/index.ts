@@ -5,6 +5,7 @@ import { businessTool, registerTaskTools } from "./task-tools.js";
 import { z } from "zod";
 import {
   classifyInputFile,
+  legacyOfficeMessage,
   IMAGE_FILE_MESSAGE,
   DOCUMENT_FILE_MESSAGE,
   SUPPORTED_TEXT_EXTENSIONS,
@@ -183,7 +184,7 @@ server.tool(
 
 server.tool(
   "file_classify",
-  "Classify an input file as supported text, image (multimodal Read), PDF or Office (document-reader), or unknown.",
+  "Classify an input file as supported text, image (multimodal Read), PDF or modern Office (document-reader), special (legacy Office requiring user conversion), or unknown.",
   {
     file_path: z.string().describe("Path to the input file"),
   },
@@ -194,13 +195,15 @@ server.tool(
       status,
       supported_extensions: [...SUPPORTED_TEXT_EXTENSIONS, ...OFFICE_EXTENSIONS, ...IMAGE_EXTENSIONS, ".pdf"].sort(),
       message:
-        status === "image"
-          ? IMAGE_FILE_MESSAGE
-          : status === "pdf" || status === "office"
-            ? DOCUMENT_FILE_MESSAGE
-            : status === "unknown"
-              ? "未知文件类型。请提供普通文本、图片、Word、Excel、PowerPoint、PDF 或公司网站 URL。"
-              : null,
+        status === "special"
+          ? legacyOfficeMessage(file_path)
+          : status === "image"
+            ? IMAGE_FILE_MESSAGE
+            : status === "pdf" || status === "office"
+              ? DOCUMENT_FILE_MESSAGE
+              : status === "unknown"
+                ? "未知文件类型。请提供普通文本、图片、DOCX、XLSX、PPTX、PDF 或公司网站 URL。"
+                : null,
     };
     return {
       content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],

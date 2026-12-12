@@ -1,4 +1,4 @@
-export const OFFICE_GATE_EXTENSIONS = ['.docx', '.xlsx', '.pptx', '.doc', '.xls', '.ppt'] as const
+export const OFFICE_GATE_EXTENSIONS = ['.docx', '.xlsx', '.pptx'] as const
 
 const OFFICE_GATE_SET = new Set<string>(OFFICE_GATE_EXTENSIONS)
 
@@ -9,6 +9,19 @@ function extensionOf(relativePath: string): string {
   const dot = name.lastIndexOf('.')
   if (dot <= 0) return ''
   return name.slice(dot).toLowerCase()
+}
+
+const legacyExtensions = new Set(['.doc', '.xls', '.ppt'])
+
+export function isLegacyOfficeFile(file: string): boolean {
+  return legacyExtensions.has(extensionOf(file))
+}
+
+export function legacyOfficeHint(files: readonly string[]): string {
+  const extensions = [...new Set(files.map(extensionOf).filter(ext => legacyExtensions.has(ext)))]
+  if (!extensions.length) return ''
+  const conversions = extensions.map(ext => `${ext} → ${ext}x`).join('、')
+  return `不支持旧版 Office 文件，请先在 Office 或 WPS 中另存为新版格式（${conversions}），再重新选择。`
 }
 
 export function isOfficeGateFile(relativePath: string): boolean {

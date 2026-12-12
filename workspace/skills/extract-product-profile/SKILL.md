@@ -30,7 +30,7 @@ outputs:
 
 ## 任务调用
 
-新建画像时，确认用户选择的资料库来源。需要选择时从 `data/library/files/` 列出原始资料，包括普通文件、Office、PDF、图片和网站书签，展开目录并用真实相对路径供用户多选。将选中的路径放入 `parameters.library_sources`，`scope.product_id` 为 null。桌面分配产品 ID、复制资料原件，使用返回的 `product_id`、`website_urls` 和 `input_files`。
+新建画像时，确认用户选择的资料库来源。需要选择时从 `data/library/files/` 列出原始资料，包括普通文本、DOCX、XLSX、PPTX、PDF、图片和网站书签，展开目录并用真实相对路径供用户多选。旧版 Office 不列为可选资料。用户指定了旧文件时，提示先另存为对应新版格式。若没有其他可用资料，暂不启动任务。将选中的路径放入 `parameters.library_sources`，`scope.product_id` 为 null。桌面分配产品 ID、复制资料原件，使用返回的 `product_id`、`website_urls` 和 `input_files`。
 
 修改已有画像时，确认真实产品 ID 和用户想修改的内容。用该 ID 填写 `scope.product_id`，`parameters` 传空对象。开始后先调用 `product_get` 读取当前画像，再按用户要求修改并用同一个产品 ID 调用 `product_save`。保留未要求修改的字段，修改数组中的某项时提交合并后的完整数组。此分支不需要选择资料库来源。
 
@@ -49,12 +49,12 @@ outputs:
 | ---- | -------------------------- | ------------- |
 | 公司网站 | `chrome-devtools-mcp`      | 打开首页，按需自由探索站内页面 |
 | 普通文本 | 智能体原生 Read 工具              | 直接读取文本内容      |
-| Word、Excel、PowerPoint（含旧格式）、PDF | `document-reader` | 按需读取产品快照，核对关键字段及位置 |
+| DOCX、XLSX、PPTX、PDF | `document-reader` | 按需读取产品快照，核对关键字段及位置 |
 | 图片 | 智能体原生 Read（**多模态**）     | 识别画面中的产品名、规格、卖点等，合并进画像 |
-| 老格式 / 未知 | `lead-store.file_classify` | **跳过该文件**，有其它资料则继续 |
+| 旧版 Office | `lead-store.file_classify` | 跳过 `.doc`、`.xls`、`.ppt`，请用户分别另存为 `.docx`、`.xlsx`、`.pptx` 后重新选择 |
 
 
-桌面端已过滤不支持的格式。若仍碰到未知格式，跳过该文件并汇报。
+桌面端已过滤不支持的格式。摘要中说明 `prepared.skipped` 里的文件和原因，其他可用资料继续处理。
 
 ## 执行步骤
 
@@ -69,7 +69,7 @@ outputs:
   - `supported` → 走 **文本文件分支**（Step 2B）
   - **`image`** → **Read 多模态**读取图片，提取产品信息（Step 2C）
   - `pdf` / `office` → 走 **文档分支**（Step 2D）
-  - `unknown` → **跳过该文件并继续**，不要停止整次。可在摘要里说明跳过了哪些格式。
+  - `special` / `unknown` → 跳过该文件，向用户说明原因。旧版 Office 按工具提示请用户另存为新版格式。
 - 两者都有 → 分别执行后 **合并进同一份画像**
 - **仅图片、无官网无文本**：允许执行；Read 全部图片后组装画像；若全部 Read 失败 → 提示用户补充 txt 或官网
 - `source_inputs`：

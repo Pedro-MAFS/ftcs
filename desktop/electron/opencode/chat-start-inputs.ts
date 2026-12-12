@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { readWebsiteBookmark } from '../library/library-website'
+import { classifyInputFile, legacyOfficeMessage } from '../../../workspace/mcp-servers/lead-store/src/file-types'
 import type { BootstrapInput } from '../profile/profile-bootstrap'
 
 /** 卡片值不可信：只接受资料库内真实文件，不跟随越界符号链接。 */
@@ -21,6 +22,9 @@ export function resolveChatProfileSources(sources: readonly string[], workspaceR
     if (!real.startsWith(realRoot + path.sep) || !fs.statSync(real).isFile()) throw new Error('资料必须是资料库内的文件')
     if (readWebsiteBookmark(abs)) result.websitePaths.push(rel)
     else result.filePaths.push(rel)
+  }
+  if (!result.websitePaths.length && result.filePaths.every(file => classifyInputFile(file) === 'special')) {
+    throw new Error([...new Set(result.filePaths.map(legacyOfficeMessage))].join(''))
   }
   return result
 }

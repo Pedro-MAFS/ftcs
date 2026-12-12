@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { unzipSync } from 'fflate'
 import type { Format } from './parse.js'
@@ -13,17 +12,6 @@ type Office = Exclude<Format, 'pdf'>
 const exec = promisify(execFile)
 const MB = 1024 * 1024
 
-export function converterPath() {
-  const configured = process.env.FTCS_LIBREOFFICE_PATH
-  const defaults = process.platform === 'win32'
-    ? [process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
-        .flatMap(base => base ? ['soffice.com', 'soffice.exe'].map(name => path.join(base, 'LibreOffice', 'program', name)) : [])
-    : process.platform === 'darwin'
-      ? ['/Applications/LibreOffice.app/Contents/MacOS/soffice']
-      : ['/usr/bin/libreoffice', '/usr/bin/soffice']
-  return (configured ? [configured] : defaults).find(file => path.isAbsolute(file) && existsSync(file))
-}
-
 async function temporary<T>(run: (dir: string) => Promise<T>) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ftcs-reader-'))
   try {
@@ -31,41 +19,6 @@ async function temporary<T>(run: (dir: string) => Promise<T>) {
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 })
   }
-}
-
-// Do not reuse a running LibreOffice or the user's trusted macro settings.
-const settings = `<?xml version="1.0" encoding="UTF-8"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry">
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting">
-  <prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>
-  <prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>
-</item>
-<item oor:path="/org.openoffice.Office.Calc/Content/Update">
-  <prop oor:name="Link" oor:op="fuse"><value>2</value></prop>
-</item>
-</oor:items>`
-
-export function convertLegacy(bytes: Buffer, format: Office, exe: string, signal: AbortSignal) {
-  return temporary(async dir => {
-    const profile = path.join(dir, 'profile')
-    const source = path.join(dir, 'input.' + format.slice(0, -1))
-    const output = path.join(dir, 'input.' + format)
-    // OfficeCLI 1.0.144 rejects the newer Word table alignment "start".
-    // LibreOffice's Word 2007 filter emits the compatible "left" / "right".
-    const filter = format === 'docx' ? 'docx:MS Word 2007 XML' : format
-    await mkdir(path.join(profile, 'user'), { recursive: true })
-    await writeFile(path.join(profile, 'user/registrymodifications.xcu'), settings, 'utf8')
-    await writeFile(source, bytes, { mode: 0o600, signal })
-    try {
-      await exec(exe, ['-env:UserInstallation=' + pathToFileURL(profile).href, '--headless', '--nologo', '--nodefault',
-        '--norestore', '--convert-to', filter, '--outdir', dir, source], { signal, windowsHide: true, cwd: dir })
-      if ((await stat(output)).size > 100 * MB) throw new Error()
-      return await readFile(output, { signal })
-    } catch {
-      signal.throwIfAborted()
-      throw new Error('旧版 Office 转换失败，请检查文件格式、加密状态和大小，或另存为新版格式。')
-    }
-  })
 }
 
 function screenshotArgs(format: Office, args: Query): string[] {

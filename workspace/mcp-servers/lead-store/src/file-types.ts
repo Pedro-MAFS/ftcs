@@ -20,9 +20,10 @@ export const IMAGE_EXTENSIONS = new Set([
   ".bmp",
 ]);
 
-export const OFFICE_EXTENSIONS = new Set([".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt"]);
+export const OFFICE_EXTENSIONS = new Set([".docx", ".xlsx", ".pptx"]);
+const LEGACY_OFFICE_EXTENSIONS = new Set([".doc", ".xls", ".ppt"]);
 
-export type FileSupportStatus = "supported" | "office" | "image" | "pdf" | "unknown";
+export type FileSupportStatus = "supported" | "office" | "image" | "pdf" | "special" | "unknown";
 
 export function getFileExtension(filePath: string): string {
   const dot = filePath.lastIndexOf(".");
@@ -45,7 +46,13 @@ export function classifyInputFile(filePath: string): FileSupportStatus {
     return "pdf";
   }
   if (OFFICE_EXTENSIONS.has(ext)) return "office";
+  if (LEGACY_OFFICE_EXTENSIONS.has(ext)) return "special";
   return "unknown";
+}
+
+export function legacyOfficeMessage(filePath: string): string {
+  const ext = getFileExtension(filePath);
+  return `不支持旧版 ${ext} 文件，请先另存为 ${ext}x 后重新选择。`;
 }
 
 export const IMAGE_FILE_MESSAGE =

@@ -85,7 +85,7 @@ export function mergeSourceInputs(
       (row) => row.type === 'file' && slashPath(row.path) === filePath,
     )
     const row = prev ? { ...prev, path: filePath } : { type: 'file', path: filePath, uploaded_at: fallbackTime }
-    if (documentsRead && /\.(docx?|xlsx?|pptx?|pdf)$/i.test(filePath) && (!prev?.note || prev.note === '已选择，未确认读取')) {
+    if (documentsRead && /\.(docx|xlsx|pptx|pdf)$/i.test(filePath) && (!prev?.note || prev.note === '已选择，未确认读取')) {
       Object.assign(row, { note: documentsRead.has(filePath) ? '已读取，未标注采用位置' : '已选择，未确认读取' })
     }
     requiredFiles.push(row)

@@ -29,7 +29,7 @@ test('only exact chat selections, library originals and in-scope snapshots are r
   assert.throws(() => documentAccess(root, path.join(root, 'other.pdf'), undefined, refs))
   assert.throws(() => documentAccess(root, 'data/library/files/../../../other.pdf', undefined, []))
   assert.equal(documentAccess(root, lib + 'a.pdf', undefined, []).temporary, false)
-  assert.equal(documentAccess(root, lib + 'old.XLS', undefined, []).temporary, false)
+  assert.throws(() => documentAccess(root, lib + 'old.XLS', undefined, []), /另存为 \.xlsx/)
   if (process.platform !== 'win32') {
     fs.symlinkSync(file, path.join(root, lib, 'link.pdf'))
     assert.throws(() => documentAccess(root, lib + 'link.pdf', undefined, refs))
