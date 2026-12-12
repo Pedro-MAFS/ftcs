@@ -1,3 +1,4 @@
+import { documentVisionEnabled } from '../config/model-vision'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { openTaskBridge, type TaskReceiver } from '../tasks/bridge'
@@ -181,7 +182,10 @@ export class OpenCodeRuntime {
         config.plugin = [...(config.plugin ?? []), pathToFileURL(path.join(workspaceRoot, 'config/opencode/task-context.mjs')).href]
         const reader = config.mcp?.['document-reader']
         if (reader && 'type' in reader && reader.type === 'local') {
-          reader.environment = { ...reader.environment, FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_TASK_PLUGIN_KEY: '' }
+          reader.environment = {
+            ...reader.environment, FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_TASK_PLUGIN_KEY: '',
+            FTCS_DOCUMENT_VISION: documentVisionEnabled(config) ? '1' : '0',
+          }
         }
         const store = config.mcp?.['lead-store']
         if (!store || !('type' in store) || store.type !== 'local') throw new Error('任务通道需要本地 lead-store')

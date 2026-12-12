@@ -187,7 +187,7 @@ describe('copyLibrarySourcesToInputs', () => {
     const root = makeRoot()
     const filesRoot = path.join(root, 'files')
     const inputsDir = path.join(root, 'inputs')
-    const names = ['说明.docx', '报价.XLSX', '介绍.pptx', '扫描件.pdf', '普通资料.txt']
+    const names = ['说明.docx', '报价.XLSX', '介绍.pptx', '扫描件.pdf', '普通资料.txt', '旧说明.doc', '历史报价.XLS', '旧介绍.ppt']
     for (const name of names) writeFile(path.join(filesRoot, '中文', name), name)
     const copied = await copyLibrarySourcesToInputs('prod_1', inputsDir, filesRoot, [], names.map(n => '中文/' + n))
     assert.deepEqual(copied.skipped, [])

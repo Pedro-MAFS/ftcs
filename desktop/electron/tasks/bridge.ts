@@ -108,7 +108,9 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
           tickets.set(receipt, { ...ticket, opened: true, expires: Date.now() + 90_000 })
           return reply(200, { ...current, receipt, session: identity.sessionID })
         }
-        if (request.hasText === true && request.name !== 'document_info') handler.documentRead?.(identity, current.file)
+        if (request.name !== 'document_info' &&
+            (request.hasText === true || (request.name === 'document_render' && request.hasImage === true)))
+          handler.documentRead?.(identity, current.file)
         return reply(200, { ok: true })
       }
       if (

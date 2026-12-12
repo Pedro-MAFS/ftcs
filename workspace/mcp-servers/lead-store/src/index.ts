@@ -7,7 +7,6 @@ import {
   classifyInputFile,
   IMAGE_FILE_MESSAGE,
   DOCUMENT_FILE_MESSAGE,
-  SPECIAL_FILE_MESSAGE,
   SUPPORTED_TEXT_EXTENSIONS,
   OFFICE_EXTENSIONS,
   IMAGE_EXTENSIONS,
@@ -184,7 +183,7 @@ server.tool(
 
 server.tool(
   "file_classify",
-  "Classify an input file as supported text, image (multimodal Read), PDF or Office (document-reader), special (needs parser), or unknown.",
+  "Classify an input file as supported text, image (multimodal Read), PDF or Office (document-reader), or unknown.",
   {
     file_path: z.string().describe("Path to the input file"),
   },
@@ -195,15 +194,13 @@ server.tool(
       status,
       supported_extensions: [...SUPPORTED_TEXT_EXTENSIONS, ...OFFICE_EXTENSIONS, ...IMAGE_EXTENSIONS, ".pdf"].sort(),
       message:
-        status === "special"
-          ? SPECIAL_FILE_MESSAGE
-          : status === "image"
-            ? IMAGE_FILE_MESSAGE
-            : status === "pdf" || status === "office"
-              ? DOCUMENT_FILE_MESSAGE
-              : status === "unknown"
-                ? "未知文件类型。请提供普通文本、图片、DOCX、XLSX、PPTX、文字型 PDF 或公司网站 URL。"
-                : null,
+        status === "image"
+          ? IMAGE_FILE_MESSAGE
+          : status === "pdf" || status === "office"
+            ? DOCUMENT_FILE_MESSAGE
+            : status === "unknown"
+              ? "未知文件类型。请提供普通文本、图片、Word、Excel、PowerPoint、PDF 或公司网站 URL。"
+              : null,
     };
     return {
       content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],

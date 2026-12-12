@@ -1107,7 +1107,7 @@ export class AgentRunController {
     if (context.sessionID !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
       throw new Error('工具调用不属于当前任务会话')
     if (context.tool.startsWith('document-reader_')) {
-      if (!/^document-reader_document_(read|search|info)$/.test(context.tool)) throw new Error('未知文档工具')
+      if (!/^document-reader_document_(read|search|info|render)$/.test(context.tool)) throw new Error('未知文档工具')
       return this.lifecycle.current?.task_id
     }
     const name = context.tool.slice('lead-store_'.length)

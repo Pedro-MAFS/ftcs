@@ -128,7 +128,7 @@ function verify(
         throw new Error('请引用资料库中的相对文件路径')
       const file = checkSuggestionRead(root, 'read', { filePath: ['data/library/files', ...parts].join('/') }).path
       if (!fs.statSync(file).isFile()) throw new Error('请引用具体资料文件或网站书签')
-      if (action === 'generate_product_profile' && ['special', 'unknown'].includes(classifyInputFile(file)))
+      if (action === 'generate_product_profile' && classifyInputFile(file) === 'unknown')
         throw new Error('请选择可用于生成画像的文件或网站书签')
       return
     }

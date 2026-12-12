@@ -15,7 +15,7 @@ test('only exact chat selections, library originals and in-scope snapshots are r
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const lib = 'data/library/files/'
   const snapshot = 'data/products/one/inputs/test.pdf'
-  for (const name of ['outside.pdf', 'other.pdf', lib + 'a.pdf', snapshot]) {
+  for (const name of ['outside.pdf', 'other.pdf', lib + 'a.pdf', lib + 'old.XLS', snapshot]) {
     const file = path.join(root, name)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, name)
@@ -29,6 +29,7 @@ test('only exact chat selections, library originals and in-scope snapshots are r
   assert.throws(() => documentAccess(root, path.join(root, 'other.pdf'), undefined, refs))
   assert.throws(() => documentAccess(root, 'data/library/files/../../../other.pdf', undefined, []))
   assert.equal(documentAccess(root, lib + 'a.pdf', undefined, []).temporary, false)
+  assert.equal(documentAccess(root, lib + 'old.XLS', undefined, []).temporary, false)
   if (process.platform !== 'win32') {
     fs.symlinkSync(file, path.join(root, lib, 'link.pdf'))
     assert.throws(() => documentAccess(root, lib + 'link.pdf', undefined, refs))
@@ -36,7 +37,7 @@ test('only exact chat selections, library originals and in-scope snapshots are r
   const task = { state: 'running', task_type: 'extract-product-profile', scope: { product_id: 'one' } } as const
   const record = { ...task, task_id: 'task', session_id: 's', origin: 'button' as const, revision: 1, started_at: '', message: '' }
   assert.ok(documentAccess(root, snapshot, record, []))
-  for (const name of [file, lib + 'a.pdf', snapshot.replace('one', 'other')])
+  for (const name of [file, lib + 'a.pdf', lib + 'old.XLS', snapshot.replace('one', 'other')])
     assert.throws(() => documentAccess(root, name, record, refs))
   assert.throws(() => documentAccess(root, snapshot, { ...record, task_type: 'expand-keywords' }, []))
 })

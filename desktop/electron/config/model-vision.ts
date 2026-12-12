@@ -1,3 +1,14 @@
+export function documentVisionEnabled(config: {
+  model?: string
+  provider?: Record<string, { models?: Record<string, { modalities?: { input?: string[] } }> }>
+}): boolean {
+  const model = config.model?.trim() ?? ''
+  const slash = model.indexOf('/')
+  if (slash <= 0) return false
+  const provider = config.provider?.[model.slice(0, slash)]
+  return provider?.models?.[model.slice(slash + 1)]?.modalities?.input?.includes('image') === true
+}
+
 export const CUSTOM_VISION_ENV = 'FTCS_CUSTOM_MODEL_SUPPORTS_IMAGE'
 
 const GATEWAY_TYPE_TO_MODALITY: Record<string, string> = {

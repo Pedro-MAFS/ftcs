@@ -104,7 +104,7 @@ export async function copyLibrarySourcesToInputs(
       }
 
       const kind = classifyInputFile(safe)
-      if (kind === 'special' || kind === 'unknown') {
+      if (kind === 'unknown') {
         skipped.push(`${rel}（当前不支持该格式）`)
         continue
       }

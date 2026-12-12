@@ -1,4 +1,4 @@
-export const OFFICE_GATE_EXTENSIONS = ['.docx', '.xlsx', '.pptx'] as const
+export const OFFICE_GATE_EXTENSIONS = ['.docx', '.xlsx', '.pptx', '.doc', '.xls', '.ppt'] as const
 
 const OFFICE_GATE_SET = new Set<string>(OFFICE_GATE_EXTENSIONS)
 

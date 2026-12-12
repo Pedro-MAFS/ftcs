@@ -20,10 +20,9 @@ export const IMAGE_EXTENSIONS = new Set([
   ".bmp",
 ]);
 
-export const SPECIAL_FILE_EXTENSIONS = new Set([".xls", ".doc", ".ppt"]);
-export const OFFICE_EXTENSIONS = new Set([".docx", ".xlsx", ".pptx"]);
+export const OFFICE_EXTENSIONS = new Set([".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt"]);
 
-export type FileSupportStatus = "supported" | "office" | "image" | "pdf" | "special" | "unknown";
+export type FileSupportStatus = "supported" | "office" | "image" | "pdf" | "unknown";
 
 export function getFileExtension(filePath: string): string {
   const dot = filePath.lastIndexOf(".");
@@ -46,17 +45,11 @@ export function classifyInputFile(filePath: string): FileSupportStatus {
     return "pdf";
   }
   if (OFFICE_EXTENSIONS.has(ext)) return "office";
-  if (SPECIAL_FILE_EXTENSIONS.has(ext)) {
-    return "special";
-  }
   return "unknown";
 }
-
-export const SPECIAL_FILE_MESSAGE =
-  "旧版 Office 请先另存为 .docx、.xlsx 或 .pptx，再重新选择。";
 
 export const IMAGE_FILE_MESSAGE =
   "图片文件，请用 Read 多模态读取并提取产品信息。";
 
 export const DOCUMENT_FILE_MESSAGE =
-  "请使用 document-reader 的 document_info、document_search 或 document_read 按需阅读原件。";
+  "请使用 document-reader 的 document_info、document_search、document_read 阅读原件，图表和扫描件可用 document_render 查看或识别。";

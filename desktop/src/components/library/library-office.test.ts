@@ -8,13 +8,13 @@ import {
 } from './library-office'
 
 describe('library-office', () => {
-  it('detects docx/xlsx/pptx case-insensitively', () => {
+  it('detects old and new Office formats case-insensitively', () => {
     assert.equal(isOfficeGateFile('绿森/说明.DOCX'), true)
     assert.equal(isOfficeGateFile('a/报价.Xlsx'), true)
     assert.equal(isOfficeGateFile('deck.Pptx'), true)
     assert.equal(isOfficeGateFile('说明.pdf'), false)
-    assert.equal(isOfficeGateFile('老.doc'), false)
-    assert.equal(isOfficeGateFile('表.xls'), false)
+    assert.equal(isOfficeGateFile('老.doc'), true)
+    assert.equal(isOfficeGateFile('表.xls'), true)
     assert.equal(isOfficeGateFile('说明.md'), false)
   })
 

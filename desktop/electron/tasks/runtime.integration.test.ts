@@ -54,12 +54,17 @@ test(
     let translationId = '', translationReplies = ''
     let suggestionTools = '', documentReply = ''
     let appendPath = ''
+    let receivedImage = false
     const model = http.createServer(async (req, res) => {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
       const body = JSON.parse(Buffer.concat(chunks).toString())
+      // OpenCode can forward a tool attachment as a separate user message.
+      const hasImage = (m: { content: unknown }) => Array.isArray(m.content) &&
+        m.content.some(part => part.type === 'image_url' && part.image_url?.url?.startsWith('data:image/png;base64,iVBOR'))
+      receivedImage ||= body.messages.some(hasImage)
       const turn = body.messages.slice(
-        body.messages.findLastIndex((m: { role: string }) => m.role === 'user'),
+        body.messages.findLastIndex((m: { role: string; content: unknown }) => m.role === 'user' && !hasImage(m)),
       )
       const replies = turn.filter((m: { role: string }) => m.role === 'tool')
       const current = states.at(-1)
@@ -151,6 +156,10 @@ test(
               file_path: `data/products/${current?.scope.product_id}/inputs/catalog.pdf`,
               start: 1, end: 1,
             }],
+            ['document-reader_document_render', {
+              file_path: `data/products/${current?.scope.product_id}/inputs/catalog.pdf`,
+              page: 1,
+            }],
             [
               'product_save',
               {
@@ -178,7 +187,7 @@ test(
                 id: 'call_' + randomUUID(),
                 type: 'function',
                 function: {
-                  name: ['skill','question','read','glob','grep','document-reader_document_read'].includes(String(call[0])) ? call[0] : 'lead-store_' + call[0],
+                  name: ['skill','question','read','glob','grep','document-reader_document_read','document-reader_document_render'].includes(String(call[0])) ? call[0] : 'lead-store_' + call[0],
                   arguments: JSON.stringify(call[1]),
                 },
               },
@@ -250,14 +259,14 @@ test(
             npm: '@ai-sdk/openai-compatible',
             name: 'fixture',
             options: { baseURL: 'http://127.0.0.1:' + port + '/v1', apiKey: 'fixture' },
-            models: { local: { name: 'local' } },
+            models: { local: { name: 'local', modalities: { input: ['text', 'image'], output: ['text'] } } },
           },
         },
         mcp: {
           'document-reader': {
             type: 'local',
             command: [process.execPath, path.join(workspace, 'mcp-servers/document-reader/dist/mcp.js')],
-            environment: { FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_WORKSPACE: dir },
+            environment: { FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_DOCUMENT_VISION: '1', FTCS_WORKSPACE: dir },
           },
           'lead-store': {
             type: 'local',
@@ -283,6 +292,7 @@ test(
       }
     })
     assert.equal(reply.ok, true, reply.message)
+    assert.ok(receivedImage, 'the provider should receive the MCP image')
     assert.match(documentReply, /GreenWood Product Catalog/)
     assert.equal(questions, 1, JSON.stringify({ reply, states }))
     assert.deepEqual(

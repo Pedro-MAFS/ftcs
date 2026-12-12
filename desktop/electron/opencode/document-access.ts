@@ -3,13 +3,13 @@ import path from 'node:path'
 import type { ChatReference } from './chat-references'
 import type { TaskRecord } from '../tasks/lifecycle'
 
-export const isDocument = (file: string) => /\.(pdf|docx|xlsx|pptx)$/i.test(file)
+export const isDocument = (file: string) => /\.(pdf|docx?|xlsx?|pptx?)$/i.test(file)
 const same = (a: string, b: string) => path.relative(a, b) === ''
 
 /** Only the desktop can convert a model path to an authorized original. */
 export function documentAccess(root: string, input: unknown, task: TaskRecord | undefined, refs: ChatReference[]) {
   if (typeof input !== 'string' || !isDocument(input) || input.includes('\0'))
-    throw new Error('请指定 PDF、DOCX、XLSX 或 PPTX 原件。旧版 Office 请先另存为新版格式。')
+    throw new Error('请指定 PDF、Word、Excel 或 PowerPoint 原件。')
   if (task && (task.state !== 'running' || task.task_type !== 'extract-product-profile' || !task.scope.product_id))
     throw new Error('当前任务不能读取文档。')
 
