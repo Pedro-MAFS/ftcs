@@ -4,7 +4,6 @@ import { getWorkspaceRoot } from '../config/paths'
 import { generateProductId } from './product-id'
 import { migrateWebsitesIntoFiles } from '../library/library-website'
 import { copyLibrarySourcesToInputs } from './profile-inputs'
-import { resolveConfiguredOfficeCli } from '../runtime/officecli-paths'
 
 export interface BootstrapInput {
   websitePaths: string[]
@@ -22,7 +21,6 @@ export interface BootstrapResult {
 
 /**
  * 从资料库选中项分配产品 ID，并按相对路径复制快照到 data/products/{id}/inputs/。
- * Office 文件在拷贝时抽出侧车文本（US-I-11）；图片原样拷贝（US-I-12）。
  */
 export async function bootstrapProductFromLibrary(
   input: BootstrapInput,
@@ -61,7 +59,7 @@ export async function bootstrapProductFromLibrary(
       filesRoot,
       websitePaths,
       filePaths,
-      { resolveCli: resolveConfiguredOfficeCli, signal },
+      { signal },
     )
 
     signal?.throwIfAborted()

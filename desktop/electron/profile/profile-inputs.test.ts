@@ -112,7 +112,7 @@ describe('copyLibrarySourcesToInputs', () => {
     assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '空夹')), false)
   })
 
-  it('copies images and skips invalid pdf/unknown; keeps text', async () => {
+  it('copies images and PDF untouched, skips unknown formats', async () => {
     const root = makeRoot()
     const filesRoot = path.join(root, 'files')
     const inputsDir = path.join(root, 'inputs')
@@ -133,83 +133,21 @@ describe('copyLibrarySourcesToInputs', () => {
     assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '说明.md')), true)
     assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '图.jpg')), true)
     assert.equal(fs.existsSync(path.join(inputsDir, '绿森', 'www.example.com.md')), true)
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '目录.pdf')), false)
+    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '目录.pdf')), true)
     assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '无扩展名')), false)
     assert.deepEqual(copied.websiteUrls, ['https://www.example.com'])
     assert.deepEqual(copied.inputFiles, [
       'data/products/prod_1/inputs/绿森/说明.md',
+      'data/products/prod_1/inputs/绿森/目录.pdf',
       'data/products/prod_1/inputs/绿森/图.jpg',
     ])
     assert.deepEqual(copied.sourceInputs, [
       { type: 'website', library_path: '绿森/www.example.com.md', url: 'https://www.example.com' },
       { type: 'file', library_path: '绿森/说明.md' },
+      { type: 'file', library_path: '绿森/目录.pdf' },
       { type: 'file', library_path: '绿森/图.jpg' },
     ])
-    assert.equal(
-      copied.skipped.some((s) => s.includes('绿森/目录.pdf') && s.includes('无法解析')),
-      true,
-    )
     assert.equal(copied.skipped.includes('绿森/无扩展名（当前不支持该格式）'), true)
-  })
-
-  it('extracts pdf sidecar when text layer is available (injected)', async () => {
-    const root = makeRoot()
-    const filesRoot = path.join(root, 'files')
-    const inputsDir = path.join(root, 'inputs')
-    writeFile(path.join(filesRoot, '绿森', '目录.pdf'), 'binary-fake')
-    writeFile(path.join(filesRoot, '绿森', 'readme.md'), 'md')
-
-    const copied = await copyLibrarySourcesToInputs(
-      'prod_1',
-      inputsDir,
-      filesRoot,
-      [],
-      ['绿森/目录.pdf', '绿森/readme.md'],
-      {
-        extractPdf: async () => ({
-          ok: true,
-          text: 'GreenWood Product Catalog Specification Model',
-        }),
-      },
-    )
-
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '目录.pdf')), true)
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '目录.pdf.txt')), true)
-    assert.deepEqual(copied.inputFiles, [
-      'data/products/prod_1/inputs/绿森/目录.pdf.txt',
-      'data/products/prod_1/inputs/绿森/readme.md',
-    ])
-    assert.deepEqual(copied.sourceInputs, [
-      { type: 'file', library_path: '绿森/目录.pdf' },
-      { type: 'file', library_path: '绿森/readme.md' },
-    ])
-    assert.deepEqual(copied.skipped, [])
-  })
-
-  it('skips scanned pdf when extract returns scanned (injected)', async () => {
-    const root = makeRoot()
-    const filesRoot = path.join(root, 'files')
-    const inputsDir = path.join(root, 'inputs')
-    writeFile(path.join(filesRoot, '绿森', '扫描.pdf'), 'binary')
-    writeFile(path.join(filesRoot, '绿森', 'ok.md'), 'z')
-
-    const copied = await copyLibrarySourcesToInputs(
-      'prod_1',
-      inputsDir,
-      filesRoot,
-      [],
-      ['绿森/扫描.pdf', '绿森/ok.md'],
-      {
-        extractPdf: async () => ({ ok: false, reason: 'scanned' }),
-      },
-    )
-
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '扫描.pdf')), false)
-    assert.equal(
-      copied.skipped.some((s) => s.includes('扫描.pdf') && s.includes('扫描件暂不支持')),
-      true,
-    )
-    assert.deepEqual(copied.inputFiles, ['data/products/prod_1/inputs/绿森/ok.md'])
   })
 
   it('copies image-only selection', async () => {
@@ -245,91 +183,16 @@ describe('copyLibrarySourcesToInputs', () => {
     assert.deepEqual(copied.skipped, [])
   })
 
-  it('extracts office sidecar when CLI ready (injected)', async () => {
+  it('preserves all document originals without invoking parsers or creating derived files', async () => {
     const root = makeRoot()
     const filesRoot = path.join(root, 'files')
     const inputsDir = path.join(root, 'inputs')
-    writeFile(path.join(filesRoot, '绿森', '地板', '说明.docx'), 'binary-fake')
-    writeFile(path.join(filesRoot, '绿森', 'readme.md'), 'md')
-
-    const copied = await copyLibrarySourcesToInputs(
-      'prod_1',
-      inputsDir,
-      filesRoot,
-      [],
-      ['绿森/地板/说明.docx', '绿森/readme.md'],
-      {
-        resolveCli: () => ({ exe: 'C:\\fake\\officecli.exe', source: 'test' }),
-        extractOffice: async () => ({ ok: true, text: '抽出的产品说明' }),
-      },
-    )
-
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '地板', '说明.docx')), true)
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '地板', '说明.docx.txt')), true)
-    assert.equal(
-      fs.readFileSync(path.join(inputsDir, '绿森', '地板', '说明.docx.txt'), 'utf8'),
-      '抽出的产品说明',
-    )
-    assert.deepEqual(copied.inputFiles, [
-      'data/products/prod_1/inputs/绿森/地板/说明.docx.txt',
-      'data/products/prod_1/inputs/绿森/readme.md',
-    ])
-    assert.deepEqual(copied.sourceInputs, [
-      { type: 'file', library_path: '绿森/地板/说明.docx' },
-      { type: 'file', library_path: '绿森/readme.md' },
-    ])
+    const names = ['说明.docx', '报价.XLSX', '介绍.pptx', '扫描件.pdf', '普通资料.txt']
+    for (const name of names) writeFile(path.join(filesRoot, '中文', name), name)
+    const copied = await copyLibrarySourcesToInputs('prod_1', inputsDir, filesRoot, [], names.map(n => '中文/' + n))
     assert.deepEqual(copied.skipped, [])
-  })
-
-  it('skips office when CLI missing', async () => {
-    const root = makeRoot()
-    const filesRoot = path.join(root, 'files')
-    const inputsDir = path.join(root, 'inputs')
-    writeFile(path.join(filesRoot, '绿森', '说明.docx'), 'x')
-    writeFile(path.join(filesRoot, '绿森', '说明.md'), 'y')
-
-    const copied = await copyLibrarySourcesToInputs(
-      'prod_1',
-      inputsDir,
-      filesRoot,
-      [],
-      ['绿森/说明.docx', '绿森/说明.md'],
-      { resolveCli: () => null },
-    )
-
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '说明.docx')), false)
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '说明.md')), true)
-    assert.equal(copied.skipped.includes('绿森/说明.docx（未安装 OfficeCLI）'), true)
-    assert.deepEqual(copied.inputFiles, ['data/products/prod_1/inputs/绿森/说明.md'])
-  })
-
-  it('skips office when extract fails or empty', async () => {
-    const root = makeRoot()
-    const filesRoot = path.join(root, 'files')
-    const inputsDir = path.join(root, 'inputs')
-    writeFile(path.join(filesRoot, '绿森', '坏.docx'), 'x')
-    writeFile(path.join(filesRoot, '绿森', '空.pptx'), 'y')
-    writeFile(path.join(filesRoot, '绿森', 'ok.md'), 'z')
-
-    const copied = await copyLibrarySourcesToInputs(
-      'prod_1',
-      inputsDir,
-      filesRoot,
-      [],
-      ['绿森/坏.docx', '绿森/空.pptx', '绿森/ok.md'],
-      {
-        resolveCli: () => ({ exe: 'C:\\fake\\officecli.exe', source: 'test' }),
-        extractOffice: async (abs) => {
-          if (abs.includes('坏')) return { ok: false, reason: 'corrupt' }
-          return { ok: false, reason: '抽出文本为空' }
-        },
-      },
-    )
-
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '坏.docx')), false)
-    assert.equal(fs.existsSync(path.join(inputsDir, '绿森', '空.pptx')), false)
-    assert.equal(copied.skipped.some((s) => s.includes('坏.docx') && s.includes('抽取失败')), true)
-    assert.equal(copied.skipped.some((s) => s.includes('空.pptx') && s.includes('抽出文本为空')), true)
-    assert.deepEqual(copied.inputFiles, ['data/products/prod_1/inputs/绿森/ok.md'])
+    assert.deepEqual(copied.inputFiles, names.map(n => 'data/products/prod_1/inputs/中文/' + n))
+    assert.deepEqual(fs.readdirSync(path.join(inputsDir, '中文')).sort(), names.sort())
+    for (const name of names) assert.equal(fs.readFileSync(path.join(inputsDir, '中文', name), 'utf8'), name)
   })
 })

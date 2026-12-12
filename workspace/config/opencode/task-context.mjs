@@ -3,6 +3,7 @@ import { searchSuggestionFiles } from './suggestion-search.mjs'
 import { lstat } from 'node:fs/promises'
 import path from 'node:path'
 
+const documents = new Set(['document-reader_document_info', 'document-reader_document_search', 'document-reader_document_read'])
 const saveSuggestions = 'lead-store_daily_suggestions_save'
 const lifecycle = new Set(['lead-store_task_begin', 'lead-store_task_done'])
 const siteTools = new Set(['lead-store_site_refresh', 'lead-store_site_status', 'lead-store_site_preview', 'lead-store_site_open_preview', 'lead-store_site_stop_preview', 'lead-store_site_build', 'lead-store_site_publish', 'lead-store_site_domains_list', 'lead-store_site_domain_check', 'lead-store_site_domain_add', 'lead-store_site_domain_delete'])
@@ -83,7 +84,7 @@ export const TaskContext = async () => ({
     }
     if (
       tool !== 'lead-store_mail_translation_save' && tool !== saveSuggestions &&
-      !metered.has(tool) &&
+      !documents.has(tool) && !metered.has(tool) &&
       !siteTools.has(tool) &&
       !lifecycle.has(tool) &&
       !(tool.startsWith('lead-store_') && writes.has(tool.slice(11)))
@@ -102,7 +103,7 @@ export const TaskContext = async () => ({
         sessionID,
         callID,
         tool,
-        args: { task_id: args.task_id, product_id, lead_id, recipient_key, run_id, rounds, round, ...(siteTools.has(tool) ? { domain_name: args.domain_name, domain_kind: args.domain_kind } : {}) },
+        args: documents.has(tool) ? { file_path: args.file_path } : { task_id: args.task_id, product_id, lead_id, recipient_key, run_id, rounds, round, ...(siteTools.has(tool) ? { domain_name: args.domain_name, domain_kind: args.domain_kind } : {}) },
       }),
     })
     const result = await response.json()

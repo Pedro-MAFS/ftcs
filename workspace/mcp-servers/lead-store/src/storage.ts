@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { mergeSourceInputs } from "./profile-sources.js";
+import { dirname, join } from "node:path";
 import type { ProductProfile, ProductProfileInput } from "./profile-types.js";
 import { ProductProfileSchema } from "./profile-types.js";
 import {
@@ -45,6 +46,22 @@ export function loadProfile(root: string, productId: string): ProductProfile | n
   }
   const raw = JSON.parse(readFileSync(profilePath, "utf8"));
   return ProductProfileSchema.parse(raw);
+}
+
+/** The original selections, not a directory scan, determine which inputs can be cited. */
+export function profileForReader(root: string, productId: string): ProductProfile | null {
+  const profile = loadProfile(root, productId);
+  if (!profile) return null;
+  const manifestPath = join(getInputsDir(root, productId), "_sources.json");
+  if (!existsSync(manifestPath)) return profile;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const source_inputs = mergeSourceInputs(profile.source_inputs, { ...manifest, product_id: productId });
+    return ProductProfileSchema.parse({ ...profile, source_inputs });
+  } catch {
+    // A corrupt manifest must not prevent the user from opening their profile.
+    return { ...profile, source_inputs: profile.source_inputs.filter(s => s.type !== "file") };
+  }
 }
 
 function loadProfileForList(root: string, productId: string): ProductProfile | null {

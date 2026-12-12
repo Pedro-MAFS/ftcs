@@ -179,6 +179,10 @@ export class OpenCodeRuntime {
         process.env.FTCS_TASK_URL = bridge.url
         process.env.FTCS_TASK_PLUGIN_KEY = bridge.pluginKey
         config.plugin = [...(config.plugin ?? []), pathToFileURL(path.join(workspaceRoot, 'config/opencode/task-context.mjs')).href]
+        const reader = config.mcp?.['document-reader']
+        if (reader && 'type' in reader && reader.type === 'local') {
+          reader.environment = { ...reader.environment, FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_TASK_PLUGIN_KEY: '' }
+        }
         const store = config.mcp?.['lead-store']
         if (!store || !('type' in store) || store.type !== 'local') throw new Error('任务通道需要本地 lead-store')
         store.timeout = Math.max(store.timeout ?? 0, 10 * 60_000)

@@ -3,7 +3,7 @@
  * 供 electron-builder extraResources 打入安装包。
  *
  * 排除：node_modules、.env、业务 data（保留 _example）、日志与 IDE 缓存。
- * 要求：lead-store / search-api 已存在 dist/mcp.js。
+ * 要求：所有内置 MCP 已构建 dist/mcp.js。
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -17,7 +17,7 @@ const sourceRoot = path.join(repoRoot, 'workspace')
 const destRoot = path.join(desktopRoot, 'resources', 'workspace-template')
 const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
-const REQUIRED_MCP = ['lead-store', 'search-api', 'places-api', 'hunter-api']
+const REQUIRED_MCP = ['lead-store', 'document-reader', 'search-api', 'places-api', 'hunter-api']
 
 const SKIP_DIR_NAMES = new Set([
   'node_modules',

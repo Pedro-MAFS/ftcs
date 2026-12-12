@@ -6,9 +6,11 @@ import { z } from "zod";
 import {
   classifyInputFile,
   IMAGE_FILE_MESSAGE,
-  PDF_FILE_MESSAGE,
+  DOCUMENT_FILE_MESSAGE,
   SPECIAL_FILE_MESSAGE,
   SUPPORTED_TEXT_EXTENSIONS,
+  OFFICE_EXTENSIONS,
+  IMAGE_EXTENSIONS,
 } from "./file-types.js";
 import { ProductProfileInputSchema } from "./profile-types.js";
 import { computeReadiness, resolveStatus } from "./readiness.js";
@@ -17,6 +19,7 @@ import {
   ensureInputsDir,
   getProjectRoot,
   listProfiles,
+  profileForReader,
   loadKeywords,
   loadProfile,
   saveKeywords,
@@ -101,7 +104,7 @@ server.tool(
   },
   async ({ product_id }) => {
     const root = getProjectRoot();
-    const profile = loadProfile(root, product_id);
+    const profile = profileForReader(root, product_id);
     if (!profile) {
       return {
         isError: true,
@@ -181,7 +184,7 @@ server.tool(
 
 server.tool(
   "file_classify",
-  "Classify an input file as supported text, image (multimodal Read), pdf sidecar, special (needs parser), or unknown.",
+  "Classify an input file as supported text, image (multimodal Read), PDF or Office (document-reader), special (needs parser), or unknown.",
   {
     file_path: z.string().describe("Path to the input file"),
   },
@@ -190,16 +193,16 @@ server.tool(
     const payload = {
       file_path,
       status,
-      supported_extensions: [...SUPPORTED_TEXT_EXTENSIONS].sort(),
+      supported_extensions: [...SUPPORTED_TEXT_EXTENSIONS, ...OFFICE_EXTENSIONS, ...IMAGE_EXTENSIONS, ".pdf"].sort(),
       message:
         status === "special"
           ? SPECIAL_FILE_MESSAGE
           : status === "image"
             ? IMAGE_FILE_MESSAGE
-            : status === "pdf"
-              ? PDF_FILE_MESSAGE
+            : status === "pdf" || status === "office"
+              ? DOCUMENT_FILE_MESSAGE
               : status === "unknown"
-                ? "未知文件类型。请优先提供 txt/md/json/csv、图片、文字型 PDF，或提供公司网站 URL。"
+                ? "未知文件类型。请提供普通文本、图片、DOCX、XLSX、PPTX、文字型 PDF 或公司网站 URL。"
                 : null,
     };
     return {

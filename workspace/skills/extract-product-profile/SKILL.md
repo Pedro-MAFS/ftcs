@@ -1,6 +1,6 @@
 ---
 name: extract-product-profile
-description: 从公司网站、文本文件或产品图片中提取外贸产品画像，计算就绪度并保存。用户提供网站 URL、txt/md/json/csv 或图片时使用。
+description: 根据资料库中的网站、Office、PDF、普通文本或图片生成或更新产品画像，计算就绪度并保存。仅查阅文档时使用 read-document。
 phase: -1
 inputs:
   - name: website_url
@@ -24,13 +24,13 @@ outputs:
 ## 何时使用
 
 - 用户提供**公司网站 URL**，需要提取公司与产品信息
-- 用户提供**普通文本类产品资料**（txt/md/json/csv 等）
+- 用户需要根据 Office、PDF 或普通文本类产品资料建立画像
 - 用户提供**产品图片**（jpg/png/webp 等），需要从画面提取产品信息
 - 用户说「建立产品画像」「分析我的产品」「提取产品信息」
 
 ## 任务调用
 
-新建画像时，确认用户选择的资料库来源。需要选择时从 `data/library/files/` 列出原始资料，包括普通文件、Office、PDF、图片和网站书签，展开目录并用真实相对路径供用户多选。将选中的路径放入 `parameters.library_sources`，`scope.product_id` 为 null。桌面分配产品 ID、复制资料并抽取侧车，使用返回的 `product_id`、`website_urls` 和 `input_files`。
+新建画像时，确认用户选择的资料库来源。需要选择时从 `data/library/files/` 列出原始资料，包括普通文件、Office、PDF、图片和网站书签，展开目录并用真实相对路径供用户多选。将选中的路径放入 `parameters.library_sources`，`scope.product_id` 为 null。桌面分配产品 ID、复制资料原件，使用返回的 `product_id`、`website_urls` 和 `input_files`。
 
 修改已有画像时，确认真实产品 ID 和用户想修改的内容。用该 ID 填写 `scope.product_id`，`parameters` 传空对象。开始后先调用 `product_get` 读取当前画像，再按用户要求修改并用同一个产品 ID 调用 `product_save`。保留未要求修改的字段，修改数组中的某项时提交合并后的完整数组。此分支不需要选择资料库来源。
 
@@ -49,13 +49,12 @@ outputs:
 | ---- | -------------------------- | ------------- |
 | 公司网站 | `chrome-devtools-mcp`      | 打开首页，按需自由探索站内页面 |
 | 普通文本 | 智能体原生 Read 工具              | 直接读取文本内容      |
-| Office 侧车 | 智能体原生 Read 工具           | 读取桌面端已抽好的 `.docx.txt` 等侧车 |
-| PDF 侧车 | 智能体原生 Read 工具           | 读取桌面端已抽好的 `.pdf.txt` 侧车 |
+| DOCX、XLSX、PPTX、PDF | `document-reader` | 按需读取产品快照，核对关键字段及位置 |
 | 图片 | 智能体原生 Read（**多模态**）     | 识别画面中的产品名、规格、卖点等，合并进画像 |
 | 老格式 / 未知 | `lead-store.file_classify` | **跳过该文件**，有其它资料则继续 |
 
 
-**仍跳过的格式**：老 Office 原件（`.doc`/`.xls`/`.ppt`）等。桌面端生成时已过滤或已抽侧车；若仍碰到 special/unknown，**不要停止整次生成**。
+**仍跳过的格式**：老 Office 原件（`.doc`/`.xls`/`.ppt`）等。桌面端生成时已过滤不支持的格式；若仍碰到 special/unknown，**不要停止整次生成**。
 
 ## 执行步骤
 
@@ -66,11 +65,10 @@ outputs:
 ### Step 1：判断输入类型
 
 - 有 `website_url` → 走 **网站分支**（Step 2A）
-- 有 `file_paths` → 对每个文件调用 `lead-store.file_classify`（可选；桌面端已过滤）
+- 有 `input_files` → 对每个文件调用 `lead-store.file_classify`（可选；桌面端已过滤）
   - `supported` → 走 **文本文件分支**（Step 2B）
   - **`image`** → **Read 多模态**读取图片，提取产品信息（Step 2C）
-  - **`pdf`** → Read **`{原名}.pdf.txt` 侧车**（Step 2D）；勿 Read 原件
-  - Office 已抽成侧车的路径（如 `说明.docx.txt`）→ 按 **文本文件分支** Read
+  - `pdf` / `office` → 走 **文档分支**（Step 2D）
   - `special` / `unknown` → **跳过该文件并继续**，不要停止整次。可在摘要里说明跳过了哪些格式。
 - 两者都有 → 分别执行后 **合并进同一份画像**
 - **仅图片、无官网无文本**：允许执行；Read 全部图片后组装画像；若全部 Read 失败 → 提示用户补充 txt 或官网
@@ -113,7 +111,7 @@ outputs:
 
 1. 对每个 `supported` 文件：
   - 使用 Read 工具读取文件内容
-  - 将原文件复制到 `data/products/{product_id}/inputs/`（保留原文件名）
+  - 使用桌面端返回的原件路径，不重复复制
 2. 从文件内容提取：
   - 公司信息、产品列表、规格、MOQ、目标市场等
 3. 在 `source_inputs` 中记录：
@@ -132,13 +130,11 @@ outputs:
    { "type": "file", "path": "data/products/{id}/inputs/…/样品图.jpg", "uploaded_at": "..." }
   ```
 
-### Step 2D：PDF 侧车分支（Read 文本）
+### Step 2D：Office 与 PDF 原件
 
-1. 对每个 `pdf` 分类项，或 Prompt 列表中的 `.pdf.txt` 侧车路径：
-  - 使用 Read 工具读取 **侧车文本**（不要 Read 原件 `.pdf`）
-  - 从文本提取产品名、规格、MOQ、卖点等
-2. 某份 PDF 侧车 Read 失败 → **跳过该份**，继续其它资料
-3. `source_inputs` 的 `path` 指向侧车；`library_path`（由桌面补齐）为原件相对路径
+参考 `read-document`，按需调用 `document-reader`。新建时只读 `prepared.input_files` 中的原件。修改时从 `product_get` 的 `source_inputs` 定位该产品的原件。不要遍历目录寻找替代文本，不用资料库同名文件替换快照。
+
+按文档核对产品规格、单位、数量阶梯、适用型号和认证范围。在 `source_inputs` 记录 `type: file`、原件 `path` 和 `note`，写明实际采用的字段和位置（如「厚度采用画册第 12 页」）。区分已读未采用、部分可读和读取失败。某份不可用就报告原因并继续其余资料。
 
 ### Step 3：构建画像对象
 
@@ -230,7 +226,7 @@ outputs:
 
 ### Step 4：保存与就绪度检查
 
-1. 调用 `lead-store.product_save` 保存画像
+1. 本次需要从资料提取但全部来源不可用时，保留已有画像，调用 `task_done` 报 failed，说明需重新提供的资料。取得有效内容后再调用 `lead-store.product_save` 保存画像
 2. 检查返回的 `readiness` 和 `status`：
   - `status == "ready"` → 告知用户画像已就绪，可进入关键词扩展
   - `status == "draft"` → 根据 `follow_up_questions` 向用户追问缺失信息
@@ -241,6 +237,7 @@ outputs:
 向用户展示：
 
 - 产品 ID 与保存路径
+- 主要采用的资料与出处、未读范围和失败原因。有部分成果但未完成时用 partial 结束任务
 - 公司与核心产品摘要
 - 就绪度分数与状态
 - 缺失字段（如有）
@@ -248,7 +245,7 @@ outputs:
 
 ## 输出要求
 
-- 必须写入 `data/products/{product_id}/profile.json`
+- 保存成功时写入 `data/products/{product_id}/profile.json`
 - `id` 与目录名一致
 - `readiness` 由 `lead-store` 自动计算，不要手动覆盖
 - 禁止编造无法从输入中推断的事实；不确定的字段留空

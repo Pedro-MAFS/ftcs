@@ -17,6 +17,7 @@
     "todowrite": "allow",
     "doom_loop": "allow",
     "lead-store_*": "allow",
+    "document-reader_*": "allow",
     "search-api_*": "allow",
     "places-api_*": "allow",
     "hunter-api_*": "allow",
@@ -31,6 +32,13 @@
     "task": "ask"
   },
   "mcp": {
+    "document-reader": {
+      "type": "local",
+      "command": ["node", "mcp-servers/document-reader/dist/mcp.js"],
+      "enabled": true,
+      "timeout": 90000,
+      "environment": { "FTCS_WORKSPACE": "." }
+    },
     "lead-store": {
       "type": "local",
       "command": ["node", "mcp-servers/lead-store/dist/mcp.js"],

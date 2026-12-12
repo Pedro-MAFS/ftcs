@@ -4,7 +4,7 @@ import { getWorkspaceRoot } from '../config/paths'
 import { generateProductId } from './product-id'
 import { getProfilePath, loadProfile, type ProductProfileDetail } from './profile-reader'
 import { computeReadiness, resolveStatus } from './readiness'
-import { mergeSourceInputs, type SourcesManifest } from './profile-sources'
+import { mergeSourceInputs, type SourcesManifest } from '../../../workspace/mcp-servers/lead-store/src/profile-sources'
 
 export interface ProfileProductEdit {
   name?: string
@@ -297,6 +297,7 @@ export function softDeleteProductProfile(
 export function patchProfileSourceInputs(
   productId: string,
   workspaceRoot = getWorkspaceRoot(),
+  documentsRead?: ReadonlySet<string>,
 ): ProductProfileDetail | null {
   const profile = loadProfile(productId, workspaceRoot)
   if (!profile) return null
@@ -319,7 +320,7 @@ export function patchProfileSourceInputs(
   }
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return profile
 
-  const merged = mergeSourceInputs(profile.raw.source_inputs, manifest as SourcesManifest)
+  const merged = mergeSourceInputs(profile.raw.source_inputs, manifest as SourcesManifest, documentsRead)
   const next = { ...profile.raw, source_inputs: merged }
   fs.writeFileSync(getProfilePath(productId, workspaceRoot), `${JSON.stringify(next, null, 2)}\n`, 'utf8')
   return loadProfile(productId, workspaceRoot) ?? profile

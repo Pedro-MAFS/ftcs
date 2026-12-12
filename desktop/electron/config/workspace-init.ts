@@ -8,7 +8,7 @@ import { getRepoRoot } from './paths'
  * 模板版本：改动标准 workspace 中 skills/mcp/config 结构时递增，
  * 启动时若目标区标记版本落后，会重新同步托管目录。
  */
-export const WORKSPACE_TEMPLATE_VERSION = '2026.12.08-seo-ranking-goal'
+export const WORKSPACE_TEMPLATE_VERSION = '2026.12.12-document-reader'
 
 /** 始终从模板覆盖同步（用户业务数据不在此列） */
 export const MANAGED_WORKSPACE_DIRS = ['skills', 'mcp-servers', 'config'] as const
@@ -284,6 +284,7 @@ function needsManagedSync(workspaceRoot: string, force: boolean): boolean {
   }
   // 预打包 MCP 入口缺失 → 重新同步
   const mcpRoot = path.join(workspaceRoot, 'mcp-servers')
+  if (!fs.existsSync(path.join(mcpRoot, 'document-reader', 'dist', 'mcp.js'))) return true
   if (fs.existsSync(mcpRoot)) {
     for (const name of fs.readdirSync(mcpRoot)) {
       const pkgJson = path.join(mcpRoot, name, 'package.json')

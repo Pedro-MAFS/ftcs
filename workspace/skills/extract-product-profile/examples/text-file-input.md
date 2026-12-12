@@ -6,13 +6,13 @@
 
 ## 执行摘要
 
-1. `file_classify("D:\docs\valve-product-intro.md")` → supported
-2. `product_generate_id` → `prod_20260712_002`
-3. `inputs_ensure_dir`
-4. Read 文件内容，复制到 `data/products/prod_20260712_002/inputs/valve-product-intro.md`
+1. 确认用户已将文件放入资料库并选中
+2. 调用 `task_begin` 获取产品 ID 和原件清单
+3. `file_classify` → supported
+4. Read 桌面准备的 `data/products/prod_20260712_002/inputs/valve-product-intro.md`
 5. 从 Markdown 提取公司与产品信息
 6. `product_save` → readiness 55，status: draft
-7. 追问目标市场（regions）与买家类型
+7. 先调用 `task_done`，再追问目标市场（regions）与买家类型
 
 ## 图片（US-I-12）
 
@@ -24,22 +24,16 @@
 
 某张 Read 失败 → **跳过该张**，继续其它资料。
 
-## PDF 侧车（US-I-13）
+## PDF 与 Office
 
-用户提交 `产品目录.pdf`（文字型；桌面已抽侧车）：
-
-1. `file_classify` → **pdf**
-2. Read **`产品目录.pdf.txt` 侧车**，提取产品名、规格、MOQ
-3. 合并进同一份画像；`source_inputs.library_path` = 原件 `产品目录.pdf`
-
-扫描件 / 抽不到文本 → 桌面端 skipped，Agent 不看到该路径。
+用户在资料库选择 `产品目录.pdf` 和 `报价表.xlsx` 生成画像。使用 `task_begin` 返回的原件路径，通过 `document-reader` 查画册中的型号，再核对 Excel 表头、报价和 MOQ。把对应的页码、工作表与单元格写在各自的 `source_inputs.note`。无法读取的页面或文件在摘要中说明。
 
 ## 仍跳过的 special 文件
 
 用户提交 `legacy.doc`（同时还有官网或 txt）：
 
 1. `file_classify` → special
-2. **跳过该文件**，继续用官网 / 文本 / PDF 侧车 / 图片生成
+2. **跳过该文件**，继续用官网 / 文本 / PDF / 图片生成
 3. 摘要里可说明老格式暂不抽取
 
 若**只有** special 文件、没有其它可生成资料，再提示用户补充 txt、文字型 PDF 或官网。

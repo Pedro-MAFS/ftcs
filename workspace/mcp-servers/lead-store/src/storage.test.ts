@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { saveProfile, loadProfile, listProfiles, saveKeywords, loadKeywords } from "./storage.js";
+import { saveProfile, profileForReader, loadProfile, listProfiles, saveKeywords, loadKeywords } from "./storage.js";
 
 function createTempProject(): string {
   const dir = mkdtempSync(join(tmpdir(), "ftcs-test-"));
@@ -160,6 +160,24 @@ test("saveKeywords persists R2 site_id and rejects missing site_id", () => {
         }),
       /site_id/,
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("product_get uses original selections even for an old profile without rewriting it", () => {
+  const root = createTempProject();
+  try {
+    const original = "data/products/p/inputs/报价.xlsx";
+    const old = original + ".txt";
+    saveProfile(root, { source_inputs: [{ type: "file", path: old }] }, "p");
+    const folder = join(root, "data/products/p/inputs");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "_sources.json"), JSON.stringify({
+      product_id: "p", files: [old], source_inputs: [{ type: "file", library_path: "报价.xlsx" }]
+    }));
+    assert.deepEqual(profileForReader(root, "p")?.source_inputs.map(s => s.path), [original]);
+    assert.equal(loadProfile(root, "p")?.source_inputs[0].path, old);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

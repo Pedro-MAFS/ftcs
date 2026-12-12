@@ -31,7 +31,7 @@ test(
     const states: TaskRecord[] = []
     const inputs = path.join(dir, 'data/library/files')
     fs.mkdirSync(inputs, { recursive: true })
-    fs.writeFileSync(path.join(inputs, 'catalog.txt'), '测试公司产品资料')
+    fs.copyFileSync(new URL('../profile/fixtures/sample-text.pdf', import.meta.url), path.join(inputs, 'catalog.pdf'))
     fs.cpSync(path.join(workspace, 'config'), path.join(dir, 'config'), { recursive: true })
     process.chdir(dir)
     t.after(() => {
@@ -52,7 +52,7 @@ test(
     fs.symlinkSync(path.join(dir, 'data/mail/accounts', archived), path.join(inputs, 'old-mail-link'), 'junction')
     let testProduct = ''
     let translationId = '', translationReplies = ''
-    let suggestionTools = ''
+    let suggestionTools = '', documentReply = ''
     let appendPath = ''
     const model = http.createServer(async (req, res) => {
       const chunks = []
@@ -70,6 +70,7 @@ test(
       if (daily) suggestionTools = JSON.stringify(replies)
       const translation = text.match(/加载 Skill translate-mail-message.+?参数为 (\{.+?\})。/)
       if (translation) translationReplies = JSON.stringify(replies)
+      if (!translation && !daily && !button && replies.length === 3) documentReply = JSON.stringify(replies[2])
       const script = translation ? [
         ['skill', {name: 'translate-mail-message'}],
         ['task_begin', JSON.parse(translation[1])],
@@ -102,7 +103,7 @@ test(
           target: {kind:'lead',product_id:testProduct,lead_id:'lead_buyer'}, evidence: [{use_target:true}],
         }, {
           action: 'generate_product_profile', title: '用目录生成产品画像', basis: '资料库中已有产品目录。',
-          target: {kind:'library'}, evidence: [{ref:{kind:'library_source',path:'catalog.txt'}}],
+          target: {kind:'library'}, evidence: [{ref:{kind:'library_source',path:'catalog.pdf'}}],
         }]}],
         ['task_done', {protocol_version: 1, request_id: randomUUID(), task_id: current?.task_id, outcome: 'succeeded', message: '今日建议已保存'}],
       ] : button
@@ -131,7 +132,7 @@ test(
                     header: '选择原始文件',
                     question: '使用哪些资料？',
                     multiple: true,
-                    options: [{ label: 'catalog.txt', description: '产品资料' }],
+                    options: [{ label: 'catalog.pdf', description: '产品资料' }],
                   },
                 ],
               },
@@ -143,9 +144,13 @@ test(
                 protocol_version: 1,
                 task_type: 'extract-product-profile',
                 scope: {},
-                parameters: { library_sources: ['catalog.txt'] },
+                parameters: { library_sources: ['catalog.pdf'] },
               },
             ],
+            ['document-reader_document_read', {
+              file_path: `data/products/${current?.scope.product_id}/inputs/catalog.pdf`,
+              start: 1, end: 1,
+            }],
             [
               'product_save',
               {
@@ -173,7 +178,7 @@ test(
                 id: 'call_' + randomUUID(),
                 type: 'function',
                 function: {
-                  name: ['skill','question','read','glob','grep'].includes(String(call[0])) ? call[0] : 'lead-store_' + call[0],
+                  name: ['skill','question','read','glob','grep','document-reader_document_read'].includes(String(call[0])) ? call[0] : 'lead-store_' + call[0],
                   arguments: JSON.stringify(call[1]),
                 },
               },
@@ -249,6 +254,11 @@ test(
           },
         },
         mcp: {
+          'document-reader': {
+            type: 'local',
+            command: [process.execPath, path.join(workspace, 'mcp-servers/document-reader/dist/mcp.js')],
+            environment: { FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_WORKSPACE: dir },
+          },
           'lead-store': {
             type: 'local',
             command: [process.execPath, path.join(workspace, 'mcp-servers/lead-store/dist/mcp.js')],
@@ -268,11 +278,12 @@ test(
       if (event.type === 'awaiting-reply' && event.pending) {
         questions++
         void runner.replyToPendingQuestion({
-          selections: [{ optionLabels: ['catalog.txt'], customText: '' }],
+          selections: [{ optionLabels: ['catalog.pdf'], customText: '' }],
         })
       }
     })
     assert.equal(reply.ok, true, reply.message)
+    assert.match(documentReply, /GreenWood Product Catalog/)
     assert.equal(questions, 1, JSON.stringify({ reply, states }))
     assert.deepEqual(
       states.map((state) => state.state),

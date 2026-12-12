@@ -19,6 +19,7 @@ test("classifyInputFile handles supported, image, pdf, and special files", () =>
   assert.equal(classifyInputFile("product.txt"), "supported");
   assert.equal(classifyInputFile("photo.jpg"), "image");
   assert.equal(classifyInputFile("catalog.pdf"), "pdf");
+  for (const ext of ["DOCX", "pptx", "xlsx"]) assert.equal(classifyInputFile("file." + ext), "office");
   assert.equal(classifyInputFile("legacy.doc"), "special");
   assert.equal(classifyInputFile("image.bin"), "unknown");
 });
