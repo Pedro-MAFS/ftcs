@@ -79,6 +79,16 @@ npm test
 - 输入归档：`data/products/{product_id}/inputs/`
 - 就绪度阈值：`config/scoring-rules.yaml` → `profile_readiness_threshold`
 
+### 关键词保存
+
+`keywords_save` 在 `expand-keywords` 任务中替换指定产品的完整词表。产品画像须已就绪，并且至少有一个产品。
+
+- 外层传 `product_id` 和 `expansion`。后者只需 `dimensions` 和非空的 `search_queries`。
+- `dimensions` 包含 `product`、`scenario`、`buyer`、`geo`、`competitor` 五个短语数组，缺少依据时填空数组。
+- 每条查询填写 `query`、`dimension`、`language`、`priority`、`round`。允许 R1、R2、R3。仅 R2 必须填写 `site_id`，保存时按工作区配置和用户偏好校验启用状态。各渠道均使用自然语言，拒绝空白查询、空白语言和 `site:`、`intitle:`、`inurl:`、`filetype:` 运算符。
+- 工具按本次提交顺序从 `q_001` 开始编号，生成 `generated_at` 和 `stats`。成功回执包含 `expansion_path`、`stats`、`dimensions_covered` 和按站点计数的 `r2_by_site`，无查询的站点按 0 计。校验失败时原文件保持不变。
+- `keywords_get` 仍能读取历史 R4 和没有 `site_id` 的旧 R2 记录。
+
 ### 画像保存
 
 `product_save` 使用 `task_begin` 分配或确认的 `product_id`。只提交需要修改的业务字段。修改来源列表时传完整数组，省略列表则保留原有记录。旧客户端传入的状态、就绪度、版本和时间字段会被忽略。

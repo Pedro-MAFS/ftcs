@@ -76,7 +76,7 @@ R3 词 → Places Search（pageSize=任务指令 places_result_limit）→ 过�
 **优先级：**
 
 1. Query 中显式国家/地区词（如 `Germany`/`Deutschland`→`DE`，`Texas` 且美国语境→`US`）
-2. 画像 `target_markets.countries` 仅 1 国 → 该国代码
+2. 画像 `target_markets.regions` 能明确定位到唯一国家 → 该国代码
 3. `language` 辅助（**仅当** profile 国家唯一匹配；**禁止** DE+AT+CH 并存时单凭 `de` 猜）
 
 | 语境 | `regionCode` |
@@ -388,5 +388,5 @@ lead-store.exploration_finish({ product_id, run_id, status: "completed" })
 
 ## 流水线
 
-- **上一步**：`expand-keywords`（含 6～12 条 R3 地图发现词）
+- **上一步**：`expand-keywords`（含可用的 R3 地图发现词）
 - **下一步**：`score-and-dedupe`

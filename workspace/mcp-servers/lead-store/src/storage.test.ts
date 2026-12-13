@@ -199,58 +199,71 @@ test("listProfiles skips soft-deleted and unreadable profiles", () => {
   }
 });
 
-test("saveKeywords persists R2 site_id and rejects missing site_id", () => {
+const keywordDimensions = {
+  product: ["WPC decking"], scenario: [], buyer: ["distributor"], geo: [], competitor: [],
+};
+const buyerQuery = {
+  query: "WPC decking distributor Germany",
+  dimension: "buyer", language: "en", priority: "high", round: "R1",
+} as const;
+
+test("saveKeywords owns IDs, timestamps and counts even when an old caller supplies them", (t) => {
   const root = createTempProject();
-  const dimensions = {
-    product: ["WPC decking"],
-    scenario: [],
-    buyer: ["distributor"],
-    geo: [],
-    competitor: [],
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const input = {
+    product_id: "other",
+    generated_at: "2000-01-01T00:00:00Z",
+    dimensions: keywordDimensions,
+    stats: { total_queries: 100, by_round: { R1: 100 } },
+    search_queries: [
+      { ...buyerQuery, id: "duplicate" },
+      { ...buyerQuery, id: "duplicate", round: "R2" as const, site_id: "linkedin_company" },
+      { ...buyerQuery, round: "R3" as const, query: "  Holzfachhandel München  ", language: "de" },
+    ],
   };
+  const saved = saveKeywords(root, "p", input);
+  assert.equal(saved.product_id, "p");
+  assert.notEqual(saved.generated_at, input.generated_at);
+  assert.deepEqual(saved.search_queries.map(q => q.id), ["q_001", "q_002", "q_003"]);
+  assert.equal(saved.search_queries[1].site_id, "linkedin_company");
+  assert.equal(saved.search_queries[2].query, "Holzfachhandel München");
+  assert.deepEqual(saved.stats, {
+    total_queries: 3, by_round: { R1: 1, R2: 1, R3: 1 }, by_dimension: { buyer: 3 },
+  });
+  assert.deepEqual(loadKeywords(root, "p"), saved);
+});
 
-  try {
-    const saved = saveKeywords(root, "prod_test_001", {
-      product_id: "prod_test_001",
-      dimensions,
-      search_queries: [
-        {
-          id: "q_001",
-          query: "WPC decking distributor Germany",
-          dimension: "buyer",
-          language: "en",
-          priority: "high",
-          round: "R2",
-          site_id: "linkedin_company",
-        },
-      ],
-    });
-    assert.equal(saved.search_queries[0].site_id, "linkedin_company");
-
-    const loaded = loadKeywords(root, "prod_test_001");
-    assert.equal(loaded?.search_queries[0].site_id, "linkedin_company");
-
-    assert.throws(
-      () =>
-        saveKeywords(root, "prod_test_001", {
-          product_id: "prod_test_001",
-          dimensions,
-          search_queries: [
-            {
-              id: "q_002",
-              query: "WPC decking distributor Germany",
-              dimension: "buyer",
-              language: "en",
-              priority: "high",
-              round: "R2",
-            },
-          ],
-        }),
-      /site_id/,
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+test("saveKeywords checks the workspace registry and enabled overrides before replacing a file", (t) => {
+  const root = createTempProject();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "config/explore-r2-sites.yaml"), `sites:
+  - id: custom
+    label: Custom
+    include_domains:
+      - example.org
+    default_enabled: false
+`, "utf8");
+  const save = (site_id?: string) => saveKeywords(root, "p", {
+    dimensions: keywordDimensions,
+    search_queries: [buyerQuery, { ...buyerQuery, round: "R2", site_id }],
+  });
+  assert.throws(() => save(), /site_id/);
+  assert.throws(() => save("linkedin_company"), /不存在/);
+  assert.throws(() => save("custom"), /未启用/);
+  assert.equal(loadKeywords(root, "p"), null);
+  mkdirSync(join(root, "data/prefs"), { recursive: true });
+  const override = (custom: boolean) =>
+    writeFileSync(join(root, "data/prefs/explore-r2.json"), JSON.stringify({ enabled: { custom } }), "utf8");
+  override(true);
+  const saved = save("custom");
+  assert.equal(saved.search_queries[1].site_id, "custom");
+  override(false);
+  assert.throws(() => save("custom"), /未启用/);
+  assert.throws(() => saveKeywords(root, "p", { dimensions: keywordDimensions, search_queries: [] }));
+  assert.deepEqual(loadKeywords(root, "p"), saved);
+  assert.equal(saveKeywords(root, "p", {
+    dimensions: keywordDimensions, search_queries: [buyerQuery],
+  }).stats.total_queries, 1);
 });
 
 test("product_get uses original selections even for an old profile without rewriting it", () => {

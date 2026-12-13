@@ -10,12 +10,7 @@ export const KeywordDimensionSchema = z.enum([
 
 export type KeywordDimension = z.infer<typeof KeywordDimensionSchema>;
 
-/** R2/R3 query 不得含 Google 式运算符；R2 站点限定走 site_id / include_domains */
-export const FORBIDDEN_CHANNEL_QUERY_OPERATOR = /\b(site|intitle|inurl|filetype)\s*:/i;
-
-/** @deprecated 使用 FORBIDDEN_CHANNEL_QUERY_OPERATOR */
-export const FORBIDDEN_R2_QUERY_OPERATOR = FORBIDDEN_CHANNEL_QUERY_OPERATOR;
-
+// Keep the persisted schema readable for historical rounds and older R2 rows.
 export const SearchQuerySchema = z.object({
   id: z.string(),
   query: z.string(),
@@ -23,52 +18,10 @@ export const SearchQuerySchema = z.object({
   language: z.string(),
   priority: z.enum(["high", "medium", "low"]),
   round: z.enum(["R1", "R2", "R3", "R4"]),
-  /** 仅 R2；读旧文件时可缺省。必须出现在 MCP JSON Schema 里，否则工具调用会被丢掉该字段。 */
-  site_id: z
-    .string()
-    .min(1)
-    .optional()
-    .describe("R2 必填。值为 config/explore-r2-sites.yaml 中的站点 id，如 linkedin_company"),
+  site_id: z.string().min(1).optional(),
 });
 
 export type SearchQuery = z.infer<typeof SearchQuerySchema>;
-
-const forbiddenOperatorMessage = (round: string) =>
-  `${round} 搜索词不能包含 site: / intitle: / inurl: / filetype:`;
-
-export const SearchQueryWriteSchema = SearchQuerySchema.superRefine((query, ctx) => {
-  if (query.round === "R2") {
-    if (!query.site_id) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "R2 搜索词必须填写 site_id",
-        path: ["site_id"],
-      });
-    }
-    if (FORBIDDEN_CHANNEL_QUERY_OPERATOR.test(query.query)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: forbiddenOperatorMessage("R2"),
-        path: ["query"],
-      });
-    }
-    return;
-  }
-  if (query.site_id) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "只有 R2 搜索词可以带 site_id",
-      path: ["site_id"],
-    });
-  }
-  if (query.round === "R3" && FORBIDDEN_CHANNEL_QUERY_OPERATOR.test(query.query)) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: forbiddenOperatorMessage("R3"),
-      path: ["query"],
-    });
-  }
-});
 
 export const KeywordExpansionSchema = z.object({
   product_id: z.string(),
@@ -90,18 +43,37 @@ export const KeywordExpansionSchema = z.object({
 
 export type KeywordExpansion = z.infer<typeof KeywordExpansionSchema>;
 
-export const KeywordExpansionWriteSchema = KeywordExpansionSchema.extend({
-  search_queries: z.array(SearchQueryWriteSchema),
+// Keep the tool's input a plain object so clients see site_id and the three supported rounds.
+const SearchQueryInputSchema = SearchQuerySchema.omit({ id: true }).extend({
+  round: z.enum(["R1", "R2", "R3"]),
+  query: z.string().trim().min(1).describe("自然语言检索句，不含 site: / intitle: / inurl: / filetype:"),
+  language: z.string().trim().min(1).describe("查询实际使用的语言代码，如 en、de"),
+  site_id: z.string().trim().min(1).optional().describe("仅 R2 必填，使用本次启用的站点 ID"),
 });
 
-/** MCP keywords_save 入参：用普通 object schema，保证 site_id 出现在工具 JSON Schema 中。写校验走 SearchQueryWriteSchema。 */
-export const KeywordExpansionInputSchema = KeywordExpansionSchema.omit({
-  generated_at: true,
-  stats: true,
-}).extend({
-  generated_at: z.string().optional(),
-  stats: KeywordExpansionSchema.shape.stats.optional(),
-  search_queries: z.array(SearchQuerySchema),
+export const KeywordExpansionInputSchema = KeywordExpansionSchema.pick({ dimensions: true }).extend({
+  search_queries: z.array(SearchQueryInputSchema).min(1),
 });
 
 export type KeywordExpansionInput = z.infer<typeof KeywordExpansionInputSchema>;
+
+export const SearchQueryWriteSchema = SearchQueryInputSchema.superRefine((query, ctx) => {
+  if ((query.round === "R2") !== Boolean(query.site_id)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: query.round === "R2" ? "R2 搜索词必须填写 site_id" : "只有 R2 搜索词可以带 site_id",
+      path: ["site_id"],
+    });
+  }
+  if (/\b(site|intitle|inurl|filetype)\s*:/i.test(query.query)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `${query.round} 搜索词不能包含 site: / intitle: / inurl: / filetype:`,
+      path: ["query"],
+    });
+  }
+});
+
+export const KeywordExpansionWriteSchema = KeywordExpansionInputSchema.extend({
+  search_queries: z.array(SearchQueryWriteSchema).min(1),
+});

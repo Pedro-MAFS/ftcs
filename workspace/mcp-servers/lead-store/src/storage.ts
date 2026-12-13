@@ -20,11 +20,11 @@ import {
 } from "./paths.js";
 import {
   KeywordExpansionWriteSchema,
-  SearchQueryWriteSchema,
+  KeywordExpansionSchema,
   type KeywordExpansion,
   type KeywordExpansionInput,
 } from "./keyword-types.js";
-import { KeywordExpansionSchema } from "./keyword-types.js";
+import { listExploreR2Sites } from "./explore-r2-sites.js";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -234,31 +234,26 @@ export function saveKeywords(
   productId: string,
   input: KeywordExpansionInput
 ): KeywordExpansion {
-  const timestamp = input.generated_at ?? nowIso();
-  const search_queries = input.search_queries.map((query, index) =>
-    SearchQueryWriteSchema.parse({
-      ...query,
-      id: query.id || `q_${String(index + 1).padStart(3, "0")}`,
-    }),
-  );
-
-  const expansion: KeywordExpansion = KeywordExpansionWriteSchema.parse({
-    product_id: productId,
-    generated_at: timestamp,
-    dimensions: input.dimensions,
-    search_queries,
-    stats: input.stats ?? {
-      total_queries: search_queries.length,
-      by_round: search_queries.reduce<Record<string, number>>((acc, query) => {
-        acc[query.round] = (acc[query.round] ?? 0) + 1;
-        return acc;
-      }, {}),
-      by_dimension: search_queries.reduce<Record<string, number>>((acc, query) => {
-        acc[query.dimension] = (acc[query.dimension] ?? 0) + 1;
-        return acc;
-      }, {}),
-    },
+  const { dimensions, search_queries } = KeywordExpansionWriteSchema.parse(input);
+  const enabledSites = new Set(listExploreR2Sites(root).filter(site => site.enabled).map(site => site.id));
+  const byRound: Record<string, number> = {};
+  const byDimension: Record<string, number> = {};
+  const queries = search_queries.map((query, index) => {
+    if (query.site_id && !enabledSites.has(query.site_id)) {
+      throw new Error(`第 ${index + 1} 条查询的 R2 站点未启用或不存在：${query.site_id}。可用站点：${[...enabledSites].join("、") || "无"}`);
+    }
+    byRound[query.round] = (byRound[query.round] ?? 0) + 1;
+    byDimension[query.dimension] = (byDimension[query.dimension] ?? 0) + 1;
+    return { ...query, id: `q_${String(index + 1).padStart(3, "0")}` };
   });
+
+  const expansion: KeywordExpansion = {
+    product_id: productId,
+    generated_at: nowIso(),
+    dimensions,
+    search_queries: queries,
+    stats: { total_queries: queries.length, by_round: byRound, by_dimension: byDimension },
+  };
 
   const keywordsPath = getKeywordsPath(root, productId);
   mkdirSync(dirname(keywordsPath), { recursive: true });

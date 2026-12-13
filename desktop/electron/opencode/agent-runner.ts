@@ -35,7 +35,6 @@ import {
 } from '../gateway/places-official-runtime'
 import { isEligibleR2Query } from '../exploration/r2-query'
 import {
-  formatEnabledR2SitesForPrompt,
   formatR2IncludeDomainsForPrompt,
   listExploreR2Sites,
   loadExploreR2Registry,
@@ -220,30 +219,9 @@ function buildPrompt(bootstrap: BootstrapResult): string {
   ].join('\n')
 }
 
-function buildExpandKeywordsPrompt(
-  productId: string,
-  intensity: ExploreIntensity,
-  r1Target: number,
-  perSiteAndR3Target: number,
-): string {
-  const siteHint = formatEnabledR2SitesForPrompt(listExploreR2Sites(getWorkspaceRoot()))
-  return [
-    '请严格按 skill `expand-keywords` 执行，为指定产品扩展获客关键词与搜索查询。',
-    '',
-    `产品 ID：${productId}`,
-    '',
-    siteHint,
-    '',
-    '执行要求：',
-    '1. 调用 lead-store.product_get 确认画像存在且 status == "ready"。',
-    '2. 由你直接生成五维关键词与 search_queries（覆盖 ≥4 维）。条数按下述目标。query 禁止 site: / intitle: / inurl: / filetype:。禁止调用 keywords_expand。',
-    formatExpandKeywordsTargets(r1Target, perSiteAndR3Target, intensity),
-    '3. 调用 lead-store.keywords_save 保存完整 expansion；若校验失败则修正后重试。',
-    '4. 可用 keywords_get 对照上述目标核对 R1、每个启用社媒的 R2、R3。允许低于目标，但摘要须写明各轮实际条数；低于目标时用一句话说明原因。抽查 R2 均有 site_id；无 R4。',
-    `5. 完成后用简短中文汇报：按${exploreIntensityShortLabel(intensity)}档 R1 目标 ${r1Target}、各轮实际条数与目标、低于目标时的原因、各维度分布、3～5 条样例（含 1～2 条 R3；R2 样例请带 site_id）、下一步建议（探索页「开始 R1」「开始 R2」或「开始 R3」）。`,
-    '',
-    `输出路径：data/keywords/${productId}/expansion.json`,
-  ].join('\n')
+function buildExpandKeywordsPrompt(productId: string, intensity: ExploreIntensity): string {
+  const sites = listExploreR2Sites(getWorkspaceRoot())
+  return [`产品 ID：${productId}`, formatExpandKeywordsTargets(intensity, sites)].join('\n')
 }
 
 function buildScoreAndDedupePrompt(productId: string): string {
@@ -1408,13 +1386,7 @@ export class AgentRunController {
     if (skill === 'expand-keywords' || skill.startsWith('discover-leads')) {
       if (profile.status !== 'ready' || !profile.productNames.length) throw new Error('请先补全产品画像')
     }
-    if (skill === 'expand-keywords')
-      instructions = buildExpandKeywordsPrompt(
-        pid,
-        intensity,
-        limits.keywordTargetR1,
-        limits.keywordTargetPerRound,
-      )
+    if (skill === 'expand-keywords') instructions = buildExpandKeywordsPrompt(pid, intensity)
     else if (skill === 'score-and-dedupe') {
       if (!countRawLeads(pid)) throw new Error('暂无原始线索')
       instructions = buildScoreAndDedupePrompt(pid)
@@ -2321,7 +2293,6 @@ export class AgentRunController {
     const exploreIntensity = getExploreIntensity()
     const keywordLimits = getExploreIntensityLimits(exploreIntensity)
     const r1Target = keywordLimits.keywordTargetR1
-    const perSiteAndR3Target = keywordLimits.keywordTargetPerRound
 
     const signal = this.beginPipelineRun(options?.fromChat)
     const startedAt = Date.now()
@@ -2359,12 +2330,10 @@ export class AgentRunController {
       })
     }
 
-    const promptText = buildExpandKeywordsPrompt(
-      productId,
-      exploreIntensity,
-      r1Target,
-      perSiteAndR3Target,
-    )
+    const promptText = [
+      '请执行技能 expand-keywords。',
+      buildExpandKeywordsPrompt(productId, exploreIntensity),
+    ].join('\n')
     this.attachTimeline(timeline)
     timeline.reset()
     timeline.addPrefix({

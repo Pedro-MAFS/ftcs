@@ -5,7 +5,6 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   DEFAULT_EXPLORE_R2_SITES,
-  formatEnabledR2SitesForPrompt,
   formatR2IncludeDomainsForPrompt,
   listExploreR2Sites,
   parseExploreR2SitesYaml,
@@ -86,20 +85,6 @@ test('missing yaml falls back to DEFAULT_EXPLORE_R2_SITES', () => {
   const sites = listExploreR2Sites(root)
   assert.equal(sites.length, DEFAULT_EXPLORE_R2_SITES.length)
   assert.equal(sites.filter((s) => s.enabled).map((s) => s.id).join(','), 'linkedin_company,facebook_page')
-})
-
-test('formatEnabledR2SitesForPrompt lists enabled sites', () => {
-  const text = formatEnabledR2SitesForPrompt(listExploreR2Sites(fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-r2-'))))
-  assert.match(text, /linkedin_company/)
-  assert.match(text, /facebook_page/)
-  assert.doesNotMatch(text, /instagram/)
-})
-
-test('formatEnabledR2SitesForPrompt tells model to skip R2 when none enabled', () => {
-  const text = formatEnabledR2SitesForPrompt(
-    DEFAULT_EXPLORE_R2_SITES.map((site) => ({ ...site, enabled: false })),
-  )
-  assert.match(text, /不要生成 round=R2/)
 })
 
 test('formatR2IncludeDomainsForPrompt lists yaml include_domains originals', () => {

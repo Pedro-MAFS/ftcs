@@ -5,39 +5,32 @@ import {
   formatExpandKeywordsDoneMessage,
   formatExpandKeywordsTargets,
 } from './expand-keywords-targets'
-import { getExploreIntensityLimitsFor } from './explore-intensity-logic'
+import { DEFAULT_EXPLORE_R2_SITES } from '../exploration/r2-sites'
 
 describe('formatExpandKeywordsTargets', () => {
-  it('三档目标与常量表一致，且不含旧的总数口径', () => {
-    for (const intensity of ['low', 'medium', 'high'] as const) {
-      const limits = getExploreIntensityLimitsFor(intensity)
-      const text = formatExpandKeywordsTargets(
-        limits.keywordTargetR1,
-        limits.keywordTargetPerRound,
-        intensity,
-      )
-      assert.match(text, new RegExp(`探索强度：${intensity}`))
-      assert.match(text, new RegExp(`R1 目标：${limits.keywordTargetR1} 条`))
-      assert.match(text, new RegExp(`每个当前启用社媒各 ${limits.keywordTargetPerRound} 条`))
-      assert.match(text, new RegExp(`R3 目标：${limits.keywordTargetPerRound} 条`))
-      assert.match(text, /不设 search_queries 总数上限/)
-      assert.match(text, /不要 round=R4/)
-      assert.match(text, /允许少于目标/)
-      assert.match(text, /禁止同义反复凑数/)
-      assert.doesNotMatch(text, /30～50/)
-      assert.doesNotMatch(text, /60%/)
-      assert.doesNotMatch(text, /6～12/)
-      assert.doesNotMatch(text, /至少 2/)
+  const sites = DEFAULT_EXPLORE_R2_SITES.map((site) => ({ ...site, enabled: site.default_enabled }))
+
+  it('按档位下发各渠道目标和启用的站点', () => {
+    for (const [intensity, label, r1, perSite] of [
+      ['low', '低', 20, 10],
+      ['medium', '中', 40, 20],
+      ['high', '高', 60, 40],
+    ] as const) {
+      assert.deepEqual(formatExpandKeywordsTargets(intensity, sites).split('\n'), [
+        `探索强度：${label}`,
+        `R1 目标：${r1} 条`,
+        `R2 目标：每个启用站点 ${perSite} 条`,
+        '- linkedin_company（LinkedIn 公司页）',
+        '- facebook_page（Facebook 公共主页）',
+        `R3 目标：${perSite} 条`,
+      ])
     }
   })
 
-  it('R1 低中高是 20 / 40 / 60，社媒与 R3 仍是 10 / 20 / 40', () => {
-    assert.match(formatExpandKeywordsTargets(20, 10, 'low'), /R1 目标：20 条/)
-    assert.match(formatExpandKeywordsTargets(20, 10, 'low'), /R3 目标：10 条/)
-    assert.match(formatExpandKeywordsTargets(40, 20, 'medium'), /R1 目标：40 条/)
-    assert.match(formatExpandKeywordsTargets(40, 20, 'medium'), /每个当前启用社媒各 20 条/)
-    assert.match(formatExpandKeywordsTargets(60, 40, 'high'), /R1 目标：60 条/)
-    assert.match(formatExpandKeywordsTargets(60, 40, 'high'), /R3 目标：40 条/)
+  it('全部关闭时仅提供 R1 和 R3 数量', () => {
+    const disabled = sites.map((site) => ({ ...site, enabled: false }))
+    assert.equal(formatExpandKeywordsTargets('medium', disabled),
+      '探索强度：中\nR1 目标：40 条\nR2：无启用站点\nR3 目标：20 条')
   })
 })
 
