@@ -29,6 +29,7 @@ test('skill preparation and write permissions stay scoped to the product, round 
     search_queries: [
       { round: 'R1', query: 'a' },
       { round: 'R2', site_id: 'linkedin_company', query: 'b' },
+      { round: 'R2', site_id: 'retired_site', query: 'ignored' },
       { round: 'R3', query: 'c' },
     ],
   })
@@ -147,12 +148,20 @@ test('skill preparation and write permissions stay scoped to the product, round 
   assert.doesNotMatch(instructions, /keywords_save|代表词|维度|优先级/)
   assert.match(instructions, /linkedin_company/)
 
+  // 站点偏好只在下次扩展时生效，已有词表仍可执行已登记的词。
+  write('data/prefs/explore-r2.json', { enabled: { linkedin_company: false, facebook_page: false } })
   for (const [round, skill] of [
     ['R1', 'discover-leads'],
     ['R2', 'discover-leads-r2'],
     ['R3', 'discover-leads-r3'],
   ] as const) {
-    await run(skill, 'exploration_start', { product_id: 'p' }, {}, { product_id: 'p', rounds: [round] })
+    const prepared = await run(skill, 'exploration_start', { product_id: 'p' }, {}, { product_id: 'p', rounds: [round] })
+    if (round === 'R2') {
+      const prompt = String(prepared?.instructions)
+      assert.match(prompt, /max_queries：1\b/)
+      assert.match(prompt, /linkedin_company.*linkedin\.com\/company/)
+      assert.doesNotMatch(prompt, /retired_site|facebook_page/)
+    }
   }
   await run('score-and-dedupe', 'leads_score_and_dedupe', { product_id: 'p' }, {}, { product_id: 'p' })
   await run(
@@ -173,7 +182,6 @@ test('skill preparation and write permissions stay scoped to the product, round 
   await run('draft-outreach-email', 'email_draft_plan_slot', slot, { mode: 'slot' }, slot)
   await run('translate-outreach-email', 'email_draft_save_zh', slot, {}, slot)
 
-  write('data/prefs/explore-r2.json', { enabled: { linkedin_company: false, facebook_page: false } })
   const withoutSocial = await runner.begin('s', {
     protocol_version: 1,
     request_id: randomUUID(),

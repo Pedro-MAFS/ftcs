@@ -8,6 +8,7 @@ import {
   formatR2IncludeDomainsForPrompt,
   listExploreR2Sites,
   parseExploreR2SitesYaml,
+  planR2Search,
   setExploreR2SiteEnabled,
 } from './r2-sites'
 
@@ -93,4 +94,25 @@ test('formatR2IncludeDomainsForPrompt lists yaml include_domains originals', () 
   assert.match(text, /linkedin\.com\/company/)
   assert.match(text, /facebook\.com/)
   assert.match(text, /不要写 site:/)
+})
+
+test('planR2Search counts saved queries against the registry and lists each relevant site once', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-r2-plan-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(root, 'config'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'config/explore-r2-sites.yaml'), SAMPLE_YAML, 'utf8')
+  const skipped = [
+    { round: 'R2' },
+    { round: 'R2', site_id: 'x' },
+    { round: 'R1', site_id: 'facebook_page' },
+  ]
+  assert.deepEqual(planR2Search(root, skipped), { count: 0, sites: [] })
+  const plan = planR2Search(root, [
+    ...skipped,
+    { round: 'R2', site_id: 'instagram' },
+    { round: 'R2', site_id: 'instagram' },
+    { round: 'R2', site_id: 'linkedin_company' },
+  ])
+  assert.equal(plan.count, 3)
+  assert.deepEqual(plan.sites.map((site) => site.id), ['linkedin_company', 'instagram'])
 })

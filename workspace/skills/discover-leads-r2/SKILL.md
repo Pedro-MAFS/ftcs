@@ -39,7 +39,6 @@ outputs:
 - MCP `lead-store`、`search-api`、`chrome-devtools`（user-chrome-devtools）已配置
 - `data/products/{product_id}/profile.json` 存在且 `status == "ready"`
 - `data/keywords/{product_id}/expansion.json` 已生成，且至少有 1 条合格 R2 词（`round=R2` 且有可解析的 `site_id`）
-- 工作区有 `config/explore-r2-sites.yaml`（读不到则用下文对照表）
 
 ## 输入参数
 
@@ -62,19 +61,7 @@ outputs:
 
 ## `site_id` → `include_domains`
 
-读取 `config/explore-r2-sites.yaml`，按词上的 `site_id` 取 `include_domains` 数组，**原样**传给 `search_web`。文件与下表冲突时 **以 yaml 为准**。
-
-| `site_id` | `include_domains` |
-|-----------|-------------------|
-| `linkedin_company` | `["linkedin.com/company"]` |
-| `facebook_page` | `["facebook.com"]` |
-| `instagram` | `["instagram.com"]` |
-| `x` | `["x.com"]` |
-| `tiktok` | `["tiktok.com"]` |
-
-yaml 中找不到该 `site_id`、或 `include_domains` 为空 → **跳过该词**，不当验收样本。无 `site_id` 的旧 R2 词同样跳过。
-
-**不要**按设置页 prefs 再过滤：prefs 只影响下次扩展出词；本次以 expansion 里已有的合格 R2 词为准。
+按词上的 `site_id` 查本次 `prepared.instructions` 中的站点对照表，将对应域名或路径原样组成 `include_domains` 数组交给 `search_web`。没有站点、对照表中未列出或没有可用域名的词直接跳过。设置页的站点开关在下次生成关键词时生效。
 
 ## 上限（必须遵守）
 
@@ -94,9 +81,8 @@ yaml 中找不到该 `site_id`、或 `include_domains` 为空 → **跳过该词
 1. `lead-store.product_get` — 确认画像 ready
 2. `lead-store.keywords_get` — 读取 `search_queries`
 3. `search-api.search_usage` — 自定义通道确认日配额；官方通道以余额为准
-4. 读取 `config/explore-r2-sites.yaml`
-5. 筛出合格 R2 词（见 Step 1）。若数量为 0：**不要** `exploration_start`，提示先运行 `expand-keywords` 并确认设置页启用了社媒站点
-6. `lead-store.exploration_start({ product_id, rounds: ["R2"] })` — 记住 `run_id`
+4. 筛出合格 R2 词（见 Step 1）。若数量为 0：**不要** `exploration_start`，提示先运行 `expand-keywords` 并确认设置页启用了社媒站点
+5. `lead-store.exploration_start({ product_id, rounds: ["R2"] })` — 记住 `run_id`
 
 维护计数：`search_calls`、`resolve_searches`（二次搜）、`crawl_pages`（仅官网打开）、`leads_found`、本词二次搜次数、本词官网打开次数。
 
@@ -105,7 +91,7 @@ yaml 中找不到该 `site_id`、或 `include_domains` 为空 → **跳过该词
 从 `search_queries` 筛选：
 
 - `round === "R2"`
-- 有非空 `site_id`，且 yaml/对照表能得到非空 `include_domains`
+- 有非空 `site_id`，且本次站点对照表能得到非空 `include_domains`
 
 按 `priority`：`high` → `medium` → `low`。取前 `max_queries` 条。
 
@@ -116,6 +102,8 @@ yaml 中找不到该 `site_id`、或 `include_domains` 为空 → **跳过该词
 对每个搜索词执行 2a～2c。**本 Step 不得 `lead_append_raw`。**
 
 #### 2a. 社媒搜索
+
+逐条沿用词表中的原句、语言和站点。保留当地行业表达，不把不同站点的查询统一改写成英文。
 
 ```
 search-api.search_web({
@@ -330,7 +318,6 @@ lead-store.exploration_finish({
 | 情况 | 处理 |
 |------|------|
 | 无 expansion.json 或无合格 R2 词 | 提示先运行 `expand-keywords`，并确认设置页启用了社媒站点 |
-| yaml 读不到 | 用上文对照表；仍找不到 `site_id` 则跳过该词 |
 | `DAILY_LIMIT_EXCEEDED` / 官方 402 | 停止，保存进度，告知用户 |
 | 社媒搜索失败 | 该词记 error，继续下一词；连续失败可 `finish` failed |
 | 官网超时 / 打不开 | 跳过该候选，不写 Lead |

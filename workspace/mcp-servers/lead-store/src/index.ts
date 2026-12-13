@@ -25,7 +25,7 @@ import {
   saveKeywords,
   saveProfile,
 } from "./storage.js";
-import { KeywordExpansionInputSchema } from "./keyword-types.js";
+import { KeywordExpansionInputSchema, keywordSaveReceipt } from "./keyword-types.js";
 import { RawLeadInputSchema } from "./lead-types.js";
 import { PersonInputSchema } from "./person-types.js";
 import {
@@ -256,7 +256,7 @@ server.tool(
 
 businessTool(server,
   "keywords_save",
-  "为已就绪的产品保存完整获客词表，替换原词表。提交五维短语（无内容时填空数组）和所有查询。自动分配查询 ID、生成时间及统计，返回保存路径、各渠道和维度统计、R2 各站点条数。",
+  "为已就绪的产品保存完整获客词表，替换原词表。提交五维短语（无内容时填空数组）和所有查询。自动分配查询 ID、生成时间及统计，返回保存路径、各渠道、维度、语言标记及 R2 各站点的条数。",
   {
     product_id: z.string(),
     expansion: KeywordExpansionInputSchema,
@@ -314,31 +314,8 @@ businessTool(server,
 
     try {
       const saved = saveKeywords(root, product_id, expansion);
-      const bySite = new Map<string, number>();
-      for (const { site_id } of saved.search_queries) {
-        if (site_id) bySite.set(site_id, (bySite.get(site_id) ?? 0) + 1);
-      }
-
       return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              {
-                success: true,
-                product_id,
-                expansion_path: `data/keywords/${product_id}/expansion.json`,
-                stats: saved.stats,
-                r2_by_site: Object.fromEntries(bySite),
-                dimensions_covered: Object.entries(saved.stats.by_dimension ?? {})
-                  .filter(([, count]) => count > 0)
-                  .map(([dimension]) => dimension),
-              },
-              null,
-              2
-            ),
-          },
-        ],
+        content: [{ type: "text", text: JSON.stringify(keywordSaveReceipt(saved), null, 2) }],
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

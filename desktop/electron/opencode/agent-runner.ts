@@ -33,11 +33,11 @@ import {
   explainPlacesGoogleRejection,
   releasePlacesDiscoverRun,
 } from '../gateway/places-official-runtime'
-import { isEligibleR2Query } from '../exploration/r2-query'
 import {
   formatR2IncludeDomainsForPrompt,
   listExploreR2Sites,
-  loadExploreR2Registry,
+  planR2Search,
+  type ExploreR2SiteRecord,
 } from '../exploration/r2-sites'
 import {
   findLatestRunAfter,
@@ -460,8 +460,9 @@ function buildDiscoverLeadsR2Prompt(
   maxQueries: number,
   intensity: ExploreIntensity,
   searchNumResults: number,
+  sites: ExploreR2SiteRecord[],
 ): string {
-  const includeHint = formatR2IncludeDomainsForPrompt(loadExploreR2Registry(getWorkspaceRoot()))
+  const includeHint = formatR2IncludeDomainsForPrompt(sites)
   return [
     '请严格按 skill `discover-leads-r2` 执行 R2 社媒发现。不要调用 skill `discover-leads`，不要给它传 rounds=["R2"]。',
     '',
@@ -474,10 +475,10 @@ function buildDiscoverLeadsR2Prompt(
     '',
     '执行要求：',
     '1. lead-store.product_get 确认画像 ready；lead-store.keywords_get 读取 search_queries。',
-    '2. 读取 config/explore-r2-sites.yaml（与上表冲突时以文件为准）。',
+    '2. 筛选 round=R2 且 site_id 在本次对照表内的词。',
     '3. search-api.search_usage 确认当日配额未用尽（官方通道以余额为准）。',
     '4. lead-store.exploration_start({ product_id, rounds: ["R2"] })，记住 run_id。',
-    '5. 只跑 round=R2 且带 site_id 的词，按 priority 取前 max_queries 条。无 site_id 的旧 R2 跳过。',
+    '5. 从筛选结果中按 priority 取前 max_queries 条。',
     '6. 对每个词：search_web 必须带该 site_id 对应的 include_domains；不要打开社媒 URL。抽出公司并解析官网后，内置浏览器只打开官网，按全网搜索的口径判断是不是目标客户，并在本站了解公司公开信息。当前页不够就继续看同一域名里的关于、产品或联系页。判为目标客户后直接调用保存工具，校验在工具内。lead_append_raw 使用 round=R2，run_id 必填，snippet 以「发现：」+ 社媒 URL 开头，并带 companyIntelligence。收到「线索已存在」继续下一家。只在原始线索里的同域仍可直接 lead_set_company_intelligence。',
     '7. 每完成一词 exploration_update；全部结束后 exploration_finish（completed 或 failed）。全程未通过官网判断也允许 completed 且 0 条线索。',
     '8. 用简短中文汇报：run_id、R2 词数、社媒/二次搜索/官网打开次数、线索数、跳过原因、3～5 条样例或「无新线索」、下一步 score-and-dedupe。',
@@ -1392,20 +1393,13 @@ export class AgentRunController {
       instructions = buildScoreAndDedupePrompt(pid)
     } else if (skill.startsWith('discover-leads')) {
       const round = skill === 'discover-leads' ? 'R1' : skill.endsWith('r2') ? 'R2' : 'R3'
-      const enabledSites =
-        round === 'R2'
-          ? listExploreR2Sites(getWorkspaceRoot())
-              .filter((site) => site.enabled)
-              .map((site) => site.id)
-          : []
-      const queries =
-        loadExpansion(pid)?.search_queries.filter((q) =>
-          round === 'R2'
-            ? isEligibleR2Query(q) && enabledSites.includes(q.site_id ?? '')
-            : q.round?.toUpperCase() === round && (round !== 'R3' || !q.site_id),
-        ) ?? []
-      if (!queries.length) throw new Error(`没有可用的 ${round} 探索词`)
-      const count = Math.min(p.max_queries ?? queries.length, queries.length)
+      const queries = loadExpansion(pid)?.search_queries ?? []
+      const r2 = round === 'R2' ? planR2Search(getWorkspaceRoot(), queries) : null
+      const available = r2?.count ?? queries.filter((q) =>
+        q.round.toUpperCase() === round && (round !== 'R3' || !q.site_id),
+      ).length
+      if (!available) throw new Error(`没有可用的 ${round} 探索词`)
+      const count = Math.min(p.max_queries ?? available, available)
       if (round === 'R3') {
         const lease = await beginPlacesDiscoverRun(this.lifecycle.current!.task_id)
         if (!lease.ok) throw new Error(lease.message)
@@ -1428,8 +1422,8 @@ export class AgentRunController {
               intensity,
               searchNumResults: limits.searchNumResults,
             })
-          : round === 'R2'
-            ? buildDiscoverLeadsR2Prompt(pid, count, intensity, limits.searchNumResults)
+          : r2
+            ? buildDiscoverLeadsR2Prompt(pid, count, intensity, limits.searchNumResults, r2.sites)
             : buildDiscoverLeadsR3Prompt(
                 pid,
                 count,
@@ -3610,13 +3604,14 @@ export class AgentRunController {
         : 'discover-leads'
     const roundName = isR3 ? '地图发现' : isR2 ? '社媒发现' : '全网搜索'
     const rounds = isR3 ? ['R3'] : isR2 ? ['R2'] : ['R1']
+    const r2 = isR2 ? planR2Search(getWorkspaceRoot(), expansion.search_queries) : null
     const availableCount = isR3
       ? expansion.search_queries.filter(
           (q) =>
             String(q.round).toUpperCase() === 'R3' && !String(q.site_id || '').trim(),
         ).length
-      : isR2
-        ? expansion.search_queries.filter(isEligibleR2Query).length
+      : r2
+        ? r2.count
         : expansion.search_queries.filter((q) => String(q.round).toUpperCase() === 'R1')
             .length
     if (availableCount === 0) {
@@ -3624,7 +3619,7 @@ export class AgentRunController {
         isR3
           ? '当前没有地图发现词，请重新扩展关键词'
           : isR2
-            ? '当前社媒发现词没有指定站点，请重新扩展关键词'
+            ? '当前社媒发现词没有可用站点，请重新扩展关键词'
             : '当前没有全网搜索词，请编辑关键词后重试',
       )
     }
@@ -3717,12 +3712,13 @@ export class AgentRunController {
           searchNumResults,
           placesResultLimit,
         )
-      : isR2
+      : r2
         ? buildDiscoverLeadsR2Prompt(
             productId,
-            maxQueries,
+            Math.min(maxQueries, r2.count),
             exploreIntensity,
             searchNumResults,
+            r2.sites,
           )
         : buildDiscoverLeadsPrompt(productId, {
             rounds,

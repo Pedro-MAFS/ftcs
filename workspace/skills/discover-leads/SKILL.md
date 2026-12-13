@@ -78,6 +78,8 @@ Phase 1 默认执行 **R1 广撒网**。
 
 #### 2a. 搜索
 
+原样使用每条查询的 `query` 和 `language`，保留当地行业用语及地名，不统一翻译或改成英语。
+
 ```
 search-api.search_web({
   query: search_query.query,

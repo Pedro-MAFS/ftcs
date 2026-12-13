@@ -86,7 +86,7 @@ npm test
 - 外层传 `product_id` 和 `expansion`。后者只需 `dimensions` 和非空的 `search_queries`。
 - `dimensions` 包含 `product`、`scenario`、`buyer`、`geo`、`competitor` 五个短语数组，缺少依据时填空数组。
 - 每条查询填写 `query`、`dimension`、`language`、`priority`、`round`。允许 R1、R2、R3。仅 R2 必须填写 `site_id`，保存时按工作区配置和用户偏好校验启用状态。各渠道均使用自然语言，拒绝空白查询、空白语言和 `site:`、`intitle:`、`inurl:`、`filetype:` 运算符。
-- 工具按本次提交顺序从 `q_001` 开始编号，生成 `generated_at` 和 `stats`。成功回执包含 `expansion_path`、`stats`、`dimensions_covered` 和按站点计数的 `r2_by_site`，无查询的站点按 0 计。校验失败时原文件保持不变。
+- 工具按本次提交顺序从 `q_001` 开始编号，生成 `generated_at` 和 `stats`。成功回执包含 `expansion_path`、`stats`、`dimensions_covered`、按语言标记计数的 `by_language` 和按社媒站点计数的 `r2_by_site`。后两项仅随回执返回，未出现的键按 0 计。语言计数来自实际保存的查询标记，不能据此推断市场覆盖。校验失败时原文件保持不变。
 - `keywords_get` 仍能读取历史 R4 和没有 `site_id` 的旧 R2 记录。
 
 ### 画像保存

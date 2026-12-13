@@ -47,7 +47,7 @@ export type KeywordExpansion = z.infer<typeof KeywordExpansionSchema>;
 const SearchQueryInputSchema = SearchQuerySchema.omit({ id: true }).extend({
   round: z.enum(["R1", "R2", "R3"]),
   query: z.string().trim().min(1).describe("自然语言检索句，不含 site: / intitle: / inurl: / filetype:"),
-  language: z.string().trim().min(1).describe("查询实际使用的语言代码，如 en、de"),
+  language: z.string().trim().min(1).describe("查询中主要业务词的语言代码，如 de、fr、en，不按目标国家推断"),
   site_id: z.string().trim().min(1).optional().describe("仅 R2 必填，使用本次启用的站点 ID"),
 });
 
@@ -77,3 +77,24 @@ export const SearchQueryWriteSchema = SearchQueryInputSchema.superRefine((query,
 export const KeywordExpansionWriteSchema = KeywordExpansionInputSchema.extend({
   search_queries: z.array(SearchQueryWriteSchema).min(1),
 });
+
+// Count submitted language tags only. A language tag cannot identify the target market.
+export function keywordSaveReceipt(saved: KeywordExpansion) {
+  const byLanguage = new Map<string, number>();
+  const bySite = new Map<string, number>();
+  for (const { language, site_id, round } of saved.search_queries) {
+    byLanguage.set(language, (byLanguage.get(language) ?? 0) + 1);
+    if (round === "R2" && site_id) bySite.set(site_id, (bySite.get(site_id) ?? 0) + 1);
+  }
+  return {
+    success: true,
+    product_id: saved.product_id,
+    expansion_path: `data/keywords/${saved.product_id}/expansion.json`,
+    stats: saved.stats,
+    by_language: Object.fromEntries(byLanguage),
+    r2_by_site: Object.fromEntries(bySite),
+    dimensions_covered: Object.entries(saved.stats.by_dimension ?? {})
+      .filter(([, count]) => count > 0)
+      .map(([dimension]) => dimension),
+  };
+}

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { keywordSaveReceipt } from "./keyword-types.js";
 import { ProductProfileInputSchema } from "./profile-types.js";
 import { evaluateProfile, saveProfile, profileForReader, loadProfile, listProfiles, saveKeywords, loadKeywords } from "./storage.js";
 
@@ -233,6 +234,32 @@ test("saveKeywords owns IDs, timestamps and counts even when an old caller suppl
   assert.deepEqual(loadKeywords(root, "p"), saved);
 });
 
+test("multilingual expansion preserves local queries and reports languages separately from R2 sites", (t) => {
+  const root = createTempProject();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const saved = saveKeywords(root, "p", {
+    dimensions: keywordDimensions,
+    search_queries: [
+      { ...buyerQuery, query: "WPC Terrassendielen Großhandel Deutschland", language: "de" },
+      { ...buyerQuery, query: "négoce bois terrasse composite France", language: "fr" },
+      { ...buyerQuery, query: "timber and decking distribution Germany", round: "R2", site_id: "linkedin_company" },
+      { ...buyerQuery, query: "pose de terrasses composites en Gironde", language: "fr", round: "R2", site_id: "facebook_page" },
+      { ...buyerQuery, query: "Holzfachhandel München", language: "de", round: "R3" },
+      { ...buyerQuery, query: "installateur de terrasses Bordeaux", language: "fr", round: "R3" },
+    ],
+  });
+  const receipt = keywordSaveReceipt(saved);
+  assert.deepEqual(receipt.by_language, { de: 2, fr: 3, en: 1 });
+  assert.deepEqual(receipt.r2_by_site, { linkedin_company: 1, facebook_page: 1 });
+  assert.deepEqual(receipt.stats.by_round, { R1: 2, R2: 2, R3: 2 });
+  assert.deepEqual(receipt.dimensions_covered, ["buyer"]);
+  const loaded = loadKeywords(root, "p")!;
+  assert.deepEqual(loaded, saved);
+  assert.equal(loaded.search_queries[1].query, "négoce bois terrasse composite France");
+  assert.equal(loaded.search_queries[4].language, "de");
+  assert.equal("by_language" in loaded || "by_language" in loaded.stats, false);
+});
+
 test("saveKeywords checks the workspace registry and enabled overrides before replacing a file", (t) => {
   const root = createTempProject();
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -261,9 +288,12 @@ test("saveKeywords checks the workspace registry and enabled overrides before re
   assert.throws(() => save("custom"), /未启用/);
   assert.throws(() => saveKeywords(root, "p", { dimensions: keywordDimensions, search_queries: [] }));
   assert.deepEqual(loadKeywords(root, "p"), saved);
-  assert.equal(saveKeywords(root, "p", {
+  const noSocial = keywordSaveReceipt(saveKeywords(root, "p", {
     dimensions: keywordDimensions, search_queries: [buyerQuery],
-  }).stats.total_queries, 1);
+  }));
+  assert.equal(noSocial.stats.total_queries, 1);
+  assert.deepEqual(noSocial.r2_by_site, {});
+  assert.deepEqual(noSocial.by_language, { en: 1 });
 });
 
 test("product_get uses original selections even for an old profile without rewriting it", () => {
