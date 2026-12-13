@@ -54,7 +54,27 @@ export interface SendResult {
   rejected?: string[]
   accepted?: string[]
 }
+export const translationLanguages = {
+  en: '英语', es: '西班牙语', fr: '法语', de: '德语', pt: '葡萄牙语', it: '意大利语',
+  ru: '俄语', ar: '阿拉伯语', ja: '日语', ko: '韩语', 'zh-CN': '简体中文', 'zh-TW': '繁体中文',
+  vi: '越南语', th: '泰语', id: '印尼语', tr: '土耳其语', nl: '荷兰语', pl: '波兰语',
+} as const
+export type TranslationLanguage = keyof typeof translationLanguages
+export function isTranslationLanguage(value: unknown): value is TranslationLanguage {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(translationLanguages, value)
+}
+export interface DraftTranslationStatus {
+  attempt_id: string
+  state: 'queued' | 'running' | 'failed' | 'interrupted'
+  error?: string
+}
+export function translating(status?: DraftTranslationStatus) {
+  return status?.state === 'queued' || status?.state === 'running'
+}
 export interface ComposerView {
+  translationLanguage: TranslationLanguage
+  translation?: DraftTranslationStatus
+  canRestoreOriginal?: boolean
   draft: Draft
   bodyTemplate?: MailBody
   quote?: QuoteSource
@@ -63,6 +83,10 @@ export interface ComposerView {
 }
 export type ComposerAction =
   | { kind: 'get' }
+  | { kind: 'set-language'; language: TranslationLanguage }
+  | { kind: 'translate'; version: Version }
+  | { kind: 'cancel-translation'; version: Version; attempt: string }
+  | { kind: 'restore-original'; version: Version }
   | { kind: 'get-template' }
   | { kind: 'set-template'; body: MailBody }
   | { kind: 'save'; version: Version; edit: DraftInput }

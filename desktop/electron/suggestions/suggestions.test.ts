@@ -105,9 +105,42 @@ test('new workspace recommendations can advance from uploading materials to gene
   await assert.rejects(generate('目录/产品介绍.pdf'))
   const dir = path.join(root, 'data/library/files/目录')
   fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, '旧报价.XLS'), 'fixture')
+  await assert.rejects(generate('目录/旧报价.XLS'), /请选择可用于生成画像/)
   fs.writeFileSync(path.join(dir, '产品介绍.pdf'), 'fixture')
   assert.equal((await generate('目录/产品介绍.pdf')).item_count, 1)
   assert.deepEqual(await resolveDestination(root, next.current().items[0]), library)
+})
+
+test('new exploration evidence can justify re-expansion after a completed suggestion without changing keywords', async t => {
+  const { root, write } = fixture(t)
+  const target = { kind: 'profile', product_id: 'P' }
+  write('data/products/P/profile.json', { id: 'P', status: 'ready' })
+  const submit = (attempt: SuggestionAttempt, evidence: unknown[]) => attempt.submit({
+    task_id: attempt.id, outcome: 'has_items',
+    items: [{ action: 'expand_keywords', title: '扩展德国渠道词', basis: '补充施工商方向', target, evidence }],
+  }, () => {})
+  const first = new SuggestionAttempt(root, '2026-12-05')
+  first.begin()
+  await submit(first, [{ use_target: true }])
+  const list = first.current()
+  list.items[0].feedback = { state: 'done' }
+  write('data/suggestions/2026-12/2026-12-05.json', list)
+
+  const file = 'data/keywords/P/expansion.json'
+  write(file, { product_id: 'P', version_id: 'A' })
+  const evidence = ['R1a', 'R1b'].map(id => {
+    write('data/exploration/P/runs/' + id + '.json', {
+      id, product_id: 'P', rounds: ['R1'], status: 'completed', keyword_version_id: 'A',
+    })
+    return { ref: { kind: 'exploration_run', product_id: 'P', run_id: id } }
+  })
+  const next = new SuggestionAttempt(root, '2026-12-13')
+  next.begin()
+  await assert.rejects(submit(next, [{ use_target: true }]), /已完成/)
+  assert.equal((await submit(next, evidence)).item_count, 1)
+  assert.deepEqual(await resolveDestination(root, next.current().items[0]), target)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, file), 'utf8')).version_id, 'A')
 })
 
 test('only an explicit retry replaces a saved insufficient-data result', async t => {

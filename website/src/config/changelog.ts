@@ -13,6 +13,17 @@ export const CHANGELOG_STARTED_AT = '0.5.0'
  */
 export const changelogReleases: ChangelogRelease[] = [
   {
+    version: '0.6.8',
+    releasedAt: '2026-12-13',
+    title: 'FTCS Desktop 0.6.8',
+    notes: [
+      '按目标买家和当地语言扩展关键词，查看历次词表和每条词带来的新公司。重新扩展时会参考获客效果。',
+      '智能体可按需查阅 Word、Excel、PPT 和 PDF，识别扫描件中的中英文。',
+      '写邮件时可翻译草稿、恢复原文，按联系人记住目标语言。',
+      '修复文档续读遗漏、画像官网来源重复和复制会话时产品编号错误的问题。',
+    ],
+  },
+  {
     version: '0.6.7',
     releasedAt: '2026-12-10',
     title: 'FTCS Desktop 0.6.7',

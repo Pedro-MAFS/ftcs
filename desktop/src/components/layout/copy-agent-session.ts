@@ -1,5 +1,5 @@
 import type { AwaitingUserReply } from '../../types/electron'
-import type { TaskState } from '../../../electron/tasks/lifecycle'
+import type { TaskRecord, TaskState } from '../../../electron/tasks/lifecycle'
 import type {
   AgentMetaItem,
   AgentSubagentStep,
@@ -218,6 +218,17 @@ function parentSessionId(items: AgentTimelineItem[]): string | null {
     found = id
   }
   return found
+}
+
+export function copySessionProductId(
+  task: Pick<TaskRecord, 'scope' | 'session_id'> | null,
+  items: AgentTimelineItem[],
+  activeProductId: string,
+): string {
+  if (!task) return activeProductId
+  const session = parentSessionId(items)
+  if (session && session !== task.session_id) return ''
+  return task.scope.product_id ?? ''
 }
 
 interface ErrorHit {

@@ -11,6 +11,19 @@ function extensionOf(relativePath: string): string {
   return name.slice(dot).toLowerCase()
 }
 
+const legacyExtensions = new Set(['.doc', '.xls', '.ppt'])
+
+export function isLegacyOfficeFile(file: string): boolean {
+  return legacyExtensions.has(extensionOf(file))
+}
+
+export function legacyOfficeHint(files: readonly string[]): string {
+  const extensions = [...new Set(files.map(extensionOf).filter(ext => legacyExtensions.has(ext)))]
+  if (!extensions.length) return ''
+  const conversions = extensions.map(ext => `${ext} → ${ext}x`).join('、')
+  return `不支持旧版 Office 文件，请先在 Office 或 WPS 中另存为新版格式（${conversions}），再重新选择。`
+}
+
 export function isOfficeGateFile(relativePath: string): boolean {
   return OFFICE_GATE_SET.has(extensionOf(relativePath))
 }

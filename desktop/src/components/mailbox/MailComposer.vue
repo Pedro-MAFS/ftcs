@@ -30,6 +30,9 @@ import {
 } from 'vue'
 import {
   envelope,
+  translating,
+  translationLanguages,
+  isTranslationLanguage,
   type ComposerAction,
   type ComposerView,
   type DraftInput,
@@ -148,9 +151,12 @@ let edits = 0,
   timer: ReturnType<typeof setTimeout> | undefined,
   disposed = false
 const result = computed(() => view.value?.result)
+const translation = computed(() => view.value?.translation)
+const translationActive = computed(() => translating(translation.value))
+const language = computed(() => view.value?.translationLanguage ?? 'en')
 const locked = computed(
   () =>
-    !view.value || busy.value || result.value?.state === 'submitting' || result.value?.state === 'unknown',
+    !view.value || busy.value || translationActive.value || result.value?.state === 'submitting' || result.value?.state === 'unknown',
 )
 const fields = computed(() => envelope(email, props.self, edit.value, quote.value))
 const canReplyAll = computed(() => {
@@ -273,6 +279,34 @@ function cancelQuote() {
   change({ mode: 'new', quoted_message_id: undefined, reply_subject_override: undefined })
 }
 defineExpose({ cite, expanded, collapse, editingTemplate, importingImage, busy, flush: flushForNavigation })
+async function translationAction(kind: 'translate' | 'cancel-translation' | 'restore-original' | 'set-language', event?: Event) {
+  if (busy.value || importingImage.value || (locked.value && kind !== 'cancel-translation')) return
+  const target = (event?.target as HTMLSelectElement | undefined)?.value
+  const attempt = translation.value?.attempt_id
+  busy.value = true
+  error.value = ''
+  try {
+    await flush()
+    let action: ComposerAction
+    if (kind === 'set-language') {
+      if (!isTranslationLanguage(target)) throw new Error('不支持该目标语言。')
+      action = { kind, language: target }
+    } else if (kind === 'cancel-translation') {
+      if (!attempt) throw new Error('草稿翻译已结束。')
+      action = { kind, version: version(), attempt }
+    } else {
+      action = { kind, version: version() }
+    }
+    const next = await inOrder(slot, () => call(action))
+    if (!disposed) apply(next)
+  } catch (e) {
+    report(e)
+  } finally {
+    busy.value = false
+    // A quick completion can notify while a translation request is still in flight.
+    if (translationActive.value || error.value) void refresh()
+  }
+}
 async function act(kind: 'pick' | 'remove' | 'send', attachment?: string) {
   if (locked.value || importingImage.value) return
   busy.value = true
@@ -433,7 +467,7 @@ onBeforeUnmount(() => {
           type="button"
           :title="expanded ? '收起编辑' : '放大编辑'"
           :aria-label="expanded ? '收起编辑' : '放大编辑'"
-          :disabled="locked || importingImage"
+          :disabled="(expanded ? busy : locked) || importingImage"
           @click="expanded ? collapse() : expand()"
         >
           <Icon :name="expanded ? 'minimize-2' : 'maximize-2'" />
@@ -459,7 +493,17 @@ onBeforeUnmount(() => {
         >
         <button v-else @click="dirty ? flush().catch(report) : refresh()">重试</button>
       </div>
-      <footer>
+      <div v-if="!dirty && translation && !translationActive" role="alert">
+        翻译未完成 · {{ translation.error || '请重新翻译' }}
+      </div>
+      <footer v-if="translationActive">
+        <small role="status">
+          {{ translation?.state === 'running' ? '正在翻译为' : '等待翻译为' }}{{ translationLanguages[language] }}…
+        </small>
+        <button :disabled="busy" @click="translationAction('cancel-translation')">取消翻译</button>
+        <button class="send" disabled>发送</button>
+      </footer>
+      <footer v-else>
         <small role="status"
           >{{
             sending
@@ -480,6 +524,28 @@ onBeforeUnmount(() => {
             >　已拒绝：{{ result.rejected.join('、') }}</template
           ></small
         >
+        <button
+          v-if="!dirty && view?.canRestoreOriginal"
+          :disabled="locked || importingImage"
+          @click="translationAction('restore-original')"
+        >恢复原文</button>
+        <div class="translate-control">
+          <button
+            :disabled="locked || importingImage || (!edit.text_body.trim() && !(fields.subject_mode === 'manual' && fields.subject.trim()))"
+            @click="translationAction('translate')"
+          >翻译为{{ translationLanguages[language] }}</button>
+          <label class="language-picker" title="选择目标语言，为当前联系人记住选择">
+            <Icon name="chevron-down" />
+            <select
+              :value="language"
+              aria-label="选择目标语言"
+              :disabled="locked || importingImage"
+              @change="translationAction('set-language', $event)"
+            >
+              <option v-for="(label, code) in translationLanguages" :key="code" :value="code">{{ label }}</option>
+            </select>
+          </label>
+        </div>
         <button class="send" :disabled="!canSend" @click="act('send')">发送</button>
       </footer>
     </template>
@@ -609,8 +675,48 @@ textarea {
   min-height: 48px;
   resize: vertical;
 }
+footer {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 footer small {
-  flex: 1;
+  flex: 1 1 60px;
+}
+.translate-control {
+  display: inline-flex;
+}
+.translate-control button {
+  border-radius: 5px 0 0 5px;
+}
+.language-picker {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 26px;
+  border: 1px solid var(--border);
+  border-left: 0;
+  border-radius: 0 5px 5px 0;
+  background: var(--bg-elevated);
+}
+.language-picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font: inherit;
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+.language-picker:focus-within {
+  outline: 2px solid var(--border-focus);
+}
+.language-picker:has(:disabled) {
+  opacity: 0.5;
+}
+.translate-control button:enabled:hover,
+.language-picker:has(:enabled):hover {
+  background: var(--selected);
 }
 .send {
   background: var(--accent);

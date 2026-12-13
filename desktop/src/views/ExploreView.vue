@@ -7,6 +7,8 @@ import { useExploreStart } from '../composables/useExploreStart'
 import { showToast } from '../composables/useToast'
 import Icon from '../components/shared/Icon.vue'
 import ExploreStartControl from '../components/explore/ExploreStartControl.vue'
+import QueryReview from '../components/explore/QueryReview.vue'
+import type { VersionPage } from '../types/electron'
 import KeywordEditorDialog from '../components/shared/KeywordEditorDialog.vue'
 import type { ExploreTaskDto, ExploreR2SiteDto, KeywordExpansionDto } from '../types/electron'
 import {
@@ -30,7 +32,6 @@ const {
   agentSkill,
   taskFinished,
   refreshExploreTasks,
-
 } = useWorkspace()
 
 const expandedId = ref('')
@@ -79,10 +80,77 @@ const summary = computed(
     },
 )
 
-const allQueries = computed(() => currentExpansion.value?.search_queries ?? [])
+const source = ref('all')
+const previous = ref<KeywordExpansionDto | null>(null)
+const versions = ref<VersionPage>()
+const preview = computed(() => previous.value ?? currentExpansion.value)
+const allQueries = computed(() => preview.value?.search_queries ?? [])
+const sources: Record<string, string> = {
+  ai: '智能体',
+  manual_added: '手工新增',
+  manual_edited: '手工修改',
+  legacy: '旧词',
+}
+const changes: Record<string, string> = { expansion: '智能体扩展', manual: '手工编辑', legacy: '旧词表' }
+let versionRequest = 0
+function resetHistory() {
+  versionRequest++
+  previous.value = null
+  versions.value = undefined
+  source.value = 'all'
+}
+watch([activeProductId, () => currentExpansion.value?.version_id], resetHistory)
+async function loadHistory(more = false) {
+  const pid = activeProductId.value
+  if (!pid || !window.ftcs || (!more && versions.value)) return
+  const ticket = versionRequest
+  try {
+    const list = await window.ftcs.keywordHistory(pid, more ? versions.value?.next : undefined)
+    if (ticket !== versionRequest) return
+    const items = [...(versions.value?.versions ?? []), ...list.versions]
+    versions.value = { ...list, versions: [...new Map(items.map((v) => [v.id, v])).values()] }
+  } catch {
+    actionMessage.value = '历史版本读取失败'
+  }
+}
+async function changeVersion(id: string) {
+  const ticket = ++versionRequest
+  if (!id) {
+    previous.value = null
+    return
+  }
+  const pid = activeProductId.value
+  if (!pid || !window.ftcs) return
+  try {
+    const result = await window.ftcs.getKeywords(pid, id)
+    if (ticket !== versionRequest) return
+    if (!result) throw new Error()
+    previous.value = result
+    previewRound.value = 'all'
+    previewDimension.value = source.value = 'all'
+  } catch {
+    actionMessage.value = '历史版本缺失或无法读取'
+  }
+}
+const historyLabel = (v: VersionPage['versions'][number]) =>
+  [
+    v.at ? new Date(v.at).toLocaleString('zh-CN', { hour12: false }) : '时间未知',
+    changes[v.source || 'legacy'],
+    v.total + ' 条',
+    v.id.slice(0, 8),
+  ].join(' · ')
+const languageNames = new Intl.DisplayNames(['zh-CN'], { type: 'language' })
+function languageLabel(code: string) {
+  try {
+    return code ? (languageNames.of(code) || '') + ' ' + code : '语言未填写'
+  } catch {
+    return code
+  }
+}
 
 const filteredQueries = computed(() => {
   return allQueries.value.filter((q) => {
+    if (source.value !== 'all' && q.origin !== source.value) return false
     if (previewRound.value !== 'all' && q.round !== previewRound.value) return false
     if (previewDimension.value !== 'all' && q.dimension !== previewDimension.value) {
       return false
@@ -94,8 +162,7 @@ const filteredQueries = computed(() => {
 const r2Sites = ref<ExploreR2SiteDto[]>([])
 
 const previewTitle = computed(() => {
-  const round =
-    previewRound.value === 'all' ? '全部' : roundLabel(previewRound.value)
+  const round = previewRound.value === 'all' ? '全部' : roundLabel(previewRound.value)
   const dim =
     previewDimension.value === 'all'
       ? '全部维度'
@@ -161,9 +228,7 @@ const discoveringR3Placeholder = computed(() => {
 })
 
 const isScoring = computed(
-  () =>
-    scoringLeads.value ||
-    (runningForProduct.value && agentSkill.value === 'score-and-dedupe'),
+  () => scoringLeads.value || (runningForProduct.value && agentSkill.value === 'score-and-dedupe'),
 )
 
 const statusLabel = (status: ExploreTaskDto['status']): string => {
@@ -205,7 +270,6 @@ async function stopAgent(): Promise<void> {
   if (!window.ftcs?.abortProfile) return
   await window.ftcs.abortProfile()
   actionMessage.value = '已请求停止当前任务'
-
 }
 
 const {
@@ -217,7 +281,6 @@ const {
   startExplore: runExploreStart,
 } = useExploreStart({
   extraBusy: () => scoringLeads.value,
-
 })
 
 async function startExplore(): Promise<void> {
@@ -272,7 +335,8 @@ function closeKeywordEditor(): void {
 
 async function onKeywordsSaved(expansion: KeywordExpansionDto): Promise<void> {
   editorOpen.value = false
-  actionMessage.value = `已保存 ${expansion.stats.total_queries} 条搜索词`
+  const manual = expansion.search_queries.filter((q) => q.origin?.startsWith('manual_')).length
+  actionMessage.value = `已保存 ${expansion.stats.total_queries} 条搜索词，其中手工调整 ${manual} 条，待确认 ${expansion.review_queries?.length ?? 0} 条`
   await refreshExploreTasks()
   const ready = tasks.value.find((t) => t.status === 'keywords_ready')
   if (ready) expandedId.value = ready.id
@@ -311,7 +375,7 @@ watch(taskFinished, (task) => {
     actionMessage.value = '评分去重已完成，可前往线索库查看'
   }
   if (task.task_type.startsWith('discover-leads')) {
-    const latest = tasks.value.find(t => t.status === 'completed' || t.status === 'failed')
+    const latest = tasks.value.find((t) => t.status === 'completed' || t.status === 'failed')
     if (latest) expandedId.value = latest.id
   }
 })
@@ -325,7 +389,6 @@ onMounted(() => {
   void refreshExploreTasks()
   void loadR2Sites()
 })
-
 </script>
 
 <template>
@@ -340,15 +403,9 @@ onMounted(() => {
           <Icon name="refresh-cw" :size="12" />
           {{ loading ? '刷新中…' : '刷新' }}
         </button>
-        <button
-          type="button"
-          class="btn-secondary"
-          :disabled="!generating"
-          @click="stopAgent"
-        >
-          停止
-        </button>
+        <button type="button" class="btn-secondary" :disabled="!generating" @click="stopAgent">停止</button>
         <ExploreStartControl
+          v-if="!previous || expandedId !== `kw_${activeProductId}`"
           anchor-guide
           :round="exploreRound"
           :disabled="!canStartSelected"
@@ -469,53 +526,84 @@ onMounted(() => {
         </button>
 
         <div v-if="expandedId === task.id" class="explore-task__body">
-          <div class="explore-meta-row">
+          <div v-if="task.status === 'keywords_ready'" class="version-bar">
+            <button v-if="!versions" class="btn-secondary btn-secondary--sm" @click="loadHistory()">
+              历史版本
+            </button>
+            <template v-else>
+              <select
+                class="text-input"
+                aria-label="词表版本"
+                :value="previous?.version_id || ''"
+                @change="changeVersion(($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">当前词表</option>
+                <option v-for="item in versions.versions.slice(1)" :key="item.id" :value="item.id">
+                  {{ historyLabel(item) }}
+                </option>
+              </select>
+              <button v-if="versions.next" class="btn-secondary btn-secondary--sm" @click="loadHistory(true)">
+                更早版本
+              </button>
+              <span v-if="versions.warning">{{ versions.warning }}</span>
+              <span v-else-if="versions.versions.length < 2">暂无历史版本</span>
+            </template>
+            <template v-if="previous">
+              历史版本 · 只读 · {{ previous.search_queries.length }} 条
+              <button class="btn-secondary btn-secondary--sm" @click="changeVersion('')">回到当前</button>
+            </template>
+            <span v-else-if="preview?.change_source === 'legacy'"
+              >旧词来源未知，可在编辑时勾选「手工保留」</span
+            >
+            <details v-if="preview?.review_queries?.length">
+              <summary>{{ preview.review_queries.length }} 条手工词待确认，不参与探索</summary>
+              <p v-for="q in preview.review_queries" :key="q.id">{{ q.query }} · {{ q.reason }}</p>
+              <button
+                v-if="!previous"
+                class="btn-secondary btn-secondary--sm"
+                :disabled="generating"
+                @click="openKeywordEditor"
+              >
+                处理待确认项
+              </button>
+            </details>
+          </div>
+          <div v-if="task.status !== 'keywords_ready' || !previous" class="explore-meta-row">
             <span>关键词 {{ task.totalQueries || '—' }} 条</span>
             <span>方式 {{ formatRounds(task.rounds) }}</span>
             <span v-if="task.status === 'running'">
               进度 {{ task.queriesExecuted }}/{{ task.totalQueries || '—' }}
             </span>
             <span v-else-if="task.status === 'completed'">
-              线索 {{ task.leadsFound
+              原始线索 {{ task.leadsFound
               }}{{ task.leadsAfterDedupe != null ? ` · 去重 ${task.leadsAfterDedupe}` : '' }}
             </span>
           </div>
 
           <div
-            v-if="task.status === 'keywords_ready' && task.dimensionCounts.length"
+            v-if="task.status === 'keywords_ready' && !previous && task.dimensionCounts.length"
             class="explore-dims"
           >
-            <span
-              v-for="dim in task.dimensionCounts"
-              :key="dim.key"
-              class="explore-dim-chip"
-            >
+            <span v-for="dim in task.dimensionCounts" :key="dim.key" class="explore-dim-chip">
               {{ dim.label }} {{ dim.count }}
             </span>
           </div>
 
-          <div
-            v-if="task.status === 'keywords_ready' && allQueries.length"
-            class="explore-preview"
-          >
+          <div v-if="task.status === 'keywords_ready' && allQueries.length" class="explore-preview">
             <div class="explore-preview__head">
               <div class="explore-preview__title">{{ previewTitle }}</div>
               <div class="explore-preview__filters">
+                <select v-model="source" class="text-input explore-preview__select" aria-label="词条来源">
+                  <option value="all">全部来源</option>
+                  <option v-for="(name, key) in sources" :key="key" :value="key">{{ name }}</option>
+                </select>
                 <select v-model="previewRound" class="text-input explore-preview__select">
-                  <option
-                    v-for="opt in ROUND_OPTIONS"
-                    :key="opt.value"
-                    :value="opt.value"
-                  >
+                  <option v-for="opt in ROUND_OPTIONS" :key="opt.value" :value="opt.value">
                     {{ opt.label }}
                   </option>
                 </select>
                 <select v-model="previewDimension" class="text-input explore-preview__select">
-                  <option
-                    v-for="opt in DIMENSION_OPTIONS"
-                    :key="opt.value"
-                    :value="opt.value"
-                  >
+                  <option v-for="opt in DIMENSION_OPTIONS" :key="opt.value" :value="opt.value">
                     {{ opt.label }}
                   </option>
                 </select>
@@ -523,23 +611,41 @@ onMounted(() => {
             </div>
             <ul v-if="filteredQueries.length" class="explore-preview__list">
               <li v-for="q in filteredQueries" :key="q.id">
-                <span class="explore-preview__query">{{ q.query }}</span>
+                <div class="explore-preview__query">
+                  <strong>{{ q.query }}</strong>
+                  <div>
+                    {{ q.market || '市场未填写' }} · {{ languageLabel(q.language) }} ·
+                    {{ q.buyer_type || '买家未填写' }}
+                  </div>
+                  <details v-if="q.intent && q.intent.length > 84">
+                    <summary>{{ q.intent.slice(0, 60) }}…</summary>
+                    {{ q.intent }}
+                  </details>
+                  <span v-else>{{ q.intent || '意图未填写' }}</span>
+                </div>
                 <span class="explore-preview__meta">
-                  {{ queryPreviewMeta(q) }}
+                  {{ queryPreviewMeta(q) }} ·
+                  {{ q.priority === 'high' ? '高' : q.priority === 'low' ? '低' : '中' }} <br />{{
+                    sources[q.origin || 'legacy']
+                  }}
                 </span>
               </li>
             </ul>
             <p v-else class="explore-preview__empty">{{ previewEmptyText }}</p>
           </div>
 
+          <QueryReview
+            v-if="task.status !== 'keywords_ready'"
+            :product-id="task.productId"
+            :run-id="task.id"
+            :running="task.status === 'running'"
+            :refresh="exploreTasks"
+          />
           <div v-if="task.status === 'running'" class="explore-progress">
             <div class="explore-progress__bar" :style="{ width: `${progressPct(task)}%` }" />
           </div>
 
-          <div
-            v-if="task.status === 'keywords_ready'"
-            class="explore-task__actions"
-          >
+          <div v-if="task.status === 'keywords_ready' && !previous" class="explore-task__actions">
             <button
               type="button"
               class="btn-secondary btn-secondary--sm"
@@ -559,15 +665,8 @@ onMounted(() => {
             />
           </div>
 
-          <div
-            v-if="task.status === 'completed' || task.status === 'failed'"
-            class="explore-task__actions"
-          >
-            <button
-              type="button"
-              class="btn-secondary btn-secondary--sm"
-              @click="goLeads(task)"
-            >
+          <div v-if="task.status === 'completed' || task.status === 'failed'" class="explore-task__actions">
+            <button type="button" class="btn-secondary btn-secondary--sm" @click="goLeads(task)">
               查看线索
             </button>
             <button

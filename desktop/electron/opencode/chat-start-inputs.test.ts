@@ -36,6 +36,9 @@ it('资料混选分流、中文路径、失效/越界/符号链接拒绝', () =>
   fs.writeFileSync(path.join(files, '说明.txt'), '产品资料', 'utf8')
   fs.writeFileSync(path.join(root, 'outside.txt'), 'outside', 'utf8')
   try {
+    fs.writeFileSync(path.join(files, '旧介绍.PPT'), 'legacy', 'utf8')
+    assert.throws(() => resolveChatProfileSources(['旧介绍.PPT'], root), /另存为 \.pptx/)
+    assert.deepEqual(resolveChatProfileSources(['旧介绍.PPT', '说明.txt'], root).filePaths, ['旧介绍.PPT', '说明.txt'])
     assert.deepEqual(resolveChatProfileSources(['官网.md', '说明.txt', '说明.txt'], root),
       { websitePaths: ['官网.md'], filePaths: ['说明.txt'] })
     for (const bad of ['../outside.txt', '/etc/passwd', 'C:/outside.txt', 'missing.txt', '.']) {

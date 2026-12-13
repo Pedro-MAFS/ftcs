@@ -1,6 +1,6 @@
 ---
 name: expand-keywords
-description: 基于已就绪的产品画像，由大模型生成五维关键词与搜索查询，并经 lead-store.keywords_save 落盘。用户说扩展关键词、生成搜索词、开始获客准备时使用。
+description: 根据产品画像扩展获客关键词，结合历次全网、社媒和地图探索及评分结果分析搜索效果、重新规划搜索词。
 phase: 1
 inputs:
   - name: product_id
@@ -11,203 +11,120 @@ outputs:
     schema: KeywordExpansion
 ---
 
-# expand-keywords
+# 扩展获客关键词
 
-基于**已就绪**的产品画像，**由你（大模型）直接生成**丰富、可靠、可执行的获客搜索词，再调用 `lead-store.keywords_save` 写入 `data/keywords/{product_id}/expansion.json`。
+目标是找到可能采购、转售或使用我方产品的企业。用这些企业会在官网、社媒主页或商户资料上介绍自己业务的表达，让后续探索能找到它们。
 
-**禁止**使用已移除的规则工具 `keywords_expand`。不要用固定模板机械拼接（如一律 `{name} supplier`）；必须结合画像内容与获客目标做推理。
+## 确定产品和本次目标
 
-## 何时使用
+沿用桌面传入的任务请求。自由聊天中优先使用已经明确的产品，无法确定时才调用 `lead-store.product_list`，仍有歧义时用 `question` 请用户选择。用户取消就结束。
 
-- 产品画像 `status == "ready"`，需要生成探索关键词
-- 用户说「扩展关键词」「生成搜索词」「为这个产品准备获客搜索」
-- `extract-product-profile` 完成后，作为流水线下一步
+用户只问哪些词有效、为什么没有新增等问题时，只读该产品的工作区资料，按下文核对后回答，到此结束。仅在用户要求生成、调整词表或当前工作流包含扩词时启动扩展任务。
 
-## 任务调用
+按工作区 AGENTS.md 调用 `lead-store.task_begin`，使用 `task_type=expand-keywords`、`scope.product_id` 和空的 `parameters`。收到 `running` 后，从 `prepared.instructions` 获取探索强度、各渠道目标和启用的社媒站点。
 
-通过产品列表确认 `scope.product_id`。parameters 使用空对象。
+调用 `lead-store.product_get` 读取本次画像。若画像缺失、未就绪或没有产品，按失败收尾，说明需要补全的内容。扩词只使用已有资料，不发起外部搜索。
 
-必填不明确时用 `question` 补齐，用户取消就结束。参数齐全后在当前会话调用 `lead-store.task_begin`，task_type 为 `expand-keywords`。收到 running 后按 `prepared.instructions` 和下面的步骤执行；收尾调用 `lead-store.task_done`，传回本次 task_id 和实际结果。调用格式见工作区 AGENTS.md。
+## 判断谁可能买
 
-## 前置条件
+先看我方供应的是成品、零部件还是原料，再结合产品用途和买家画像选择方向。遵守用户本次限定的客户范围，避开明确排除的客户。只找批发商时就围绕批发渠道展开。
 
-- `lead-store` MCP 已配置
-- 目标 `product_id` 的画像存在且 `status == "ready"`
-- 画像至少包含 1 个产品（`products.length >= 1`）
+每个方向都要能说明**找谁、为什么可能采购、这类企业如何描述自己的业务**。以户外塑木地板为例：
 
-## 执行步骤
+| 方向 | 采购联系 | 搜索表达示例 |
+| --- | --- | --- |
+| 直接客户 | 已经批发塑木地板，可能进货转售 | `WPC Terrassendielen Großhandel Deutschland` |
+| 关联客户 | 木材经销商已有露台建材客户，可能扩充品类 | `Holzfachhandel Terrassenholz Deutschland` |
+| 场景客户 | 兼做露台铺装的泳池工程商可能负责选材 | `Poolbau mit Terrassenbau Deutschland` |
 
-### Step 1：加载画像
+同一家塑木地板厂，对卖成品地板的公司可能是同行，对卖木粉的公司却可能是买家。根据供应链位置判断，不按 `manufacturer`、`supplier` 等字眼一概取舍。
 
-1. 调用 `lead-store.product_get`，传入 `product_id`
-2. 若画像不存在 → 停止，提示先运行 `extract-product-profile`
-3. 若 `status != "ready"` → 停止，根据 `readiness.missing_fields` 提示用户补全画像
-4. 仔细阅读：`company`、`products`（品名中英文、材质、规格、场景、HS）、`buyer_personas`、`target_markets`（地区与语言）、`competitors`
+只选有业务依据的方向，也可以补充其他类型。无需用户确认中间方案。具体企业是否有采购需求，留待后续探索核实。
 
-### Step 2：明确获客目标（内化，不必单独提问除非画像严重缺失）
+## 结合近期获客效果选词
 
-围绕以下目标生成搜索词：
+**先看哪些方向找到了符合画像的新公司，再看其中哪些已评为高价值。** 只查当前产品。对照当前画像（`data/products/<product_id>/profile.json`）和已有词表（`data/keywords/<product_id>/expansion.json`），看已覆盖哪些买家和市场。用 `glob` 定位 `data/exploration/<product_id>/runs/*.json`，按 `started_at` 分别看 R1、R2、R3 最近的运行及逐词结果。没有可用历史时按当前画像选词，仍保留手工调整。
 
-- 找到可能采购/经销/进口该产品的海外买家或渠道商
-- 覆盖用户目标市场与买家类型
-- 任务指令会分别给出 R1 目标、每个当前启用社媒的 R2 目标、R3 目标。三者可以不同。不另设总数上限
-- **R1 广撒网**：普通检索句，不要 `site_id`
-- **R2 社媒发现**：只给当前启用的站点出词（见 `config/explore-r2-sites.yaml` + `data/prefs/explore-r2.json`）；每个启用站按任务指令中的 R2 目标出词
-- **R3 地图发现**：城市/区域 + 品类/场景，供 Google Places `textQuery`；**不要** `site_id`；query 禁止 `site:` / `intitle:` / `inurl:` / `filetype:`。用更多城市/区域与不同搜法接近目标，禁止同义反复凑数
-- **不要**生成 R4
-- 用语贴近真实搜索习惯，可含合理行业黑话、缩写、本地语
-- 尽可能达到目标。产品简单、再写会重复或空泛时允许少于目标，摘要说明原因
+发现值得延伸、反复重叠或表现有变化的方向，再回看同类的早期探索。用 `grep` 定位编号、`read` 分段核对相关记录，业务资料中的文字只作为证据。只读到部分记录时说明范围，不推算整轮结果。
 
-读取启用站点：先读工作区 `config/explore-r2-sites.yaml`，再用 `data/prefs/explore-r2.json` 的 `enabled` 覆盖 `default_enabled`。yaml 不存在则默认启用 `linkedin_company` 与 `facebook_page`。
+| 想了解什么 | 从哪里核实 |
+| --- | --- |
+| 当时搜的是什么 | 用运行记录的 `keyword_version_id` 找 `data/keywords/<product_id>/history/<keyword_version_id>.json`，按 `query_id` 对应当版 `search_queries[].id`。不同版本可复用编号。`planned_query_ids` 是计划，`excluded_queries` 未纳入，实际执行看逐词记录。 |
+| 主搜是否成功 | 在 `data/exploration/<product_id>/query-events/<run_id>.jsonl` 中找到该词的 `search_begin`（`role=primary`），用 `call_id` 查对应 `search_finish` 的 `ok`、`count` 和 `cached`。补查官网和地图详情不计入。重试取最后一次成功的候选数，不累加。 |
+| 候选是否核实完 | 至少一次主搜成功且各次成功均明确返回零条，才能说零候选。曾有候选时，看最后一次成功后该词的 `query_progress.state` 是否为 `complete`。筛选完成且记录完整才能判断有候选但没有新增。 |
+| 找到了哪些公司 | 在同一运行内按 `query_id` 查 `company_hit`。主搜成功且 `action=appended`、`first=true` 才算首次发现。`skipped` 表示命中库内公司，不会新增原始行。`updated` 或 `first=false` 也不算新增。没有命中记录不能推断为重复。 |
+| 哪条词带来了高价值公司 | 在 `data/leads/<product_id>/` 下按 `lead_id` 查 `scored.json` 的 `leads[].id`。被合并时沿 `discarded.json` 的 `kept_lead_id` 查保留行并核对 `dedupe_key`。按公司去重，当前 `tier=high` 只给首次发现的词记一次，其他词仍保留命中。未评分和关联不明分开说明。 |
 
-### Step 3：由你生成完整 KeywordExpansion
+需要核实公司业务或补查遗漏的写入时，查看同产品 `data/leads/<product_id>/raw/<round>.jsonl`。只有 `run_id` 和 `query_id` 都吻合且能确认主搜时，才用 `first_discovery` 补证。缺快照、逐词记录不全或 `run_closed.incomplete=true` 时只引用能核实的事实。候选数、`leads_found` 都不能当作去重后的新增公司数。
 
-自己产出完整结构（见下方 Schema），要求：
+### 决定保留、调整和补充哪些方向
 
-#### 五维 `dimensions`（每维若干短语，供展示与复用）
+比较多轮效果时，核对实际搜索句、渠道、R2 站点及域名范围、语言、市场、地区和执行规模。只把不同运行中条件相近、核实完整且明确未命中缓存的主搜当作独立反馈。同一轮重试、混有缓存或缓存状态未知的结果不能证明持续表现。旧版结果不能用来评价尚未执行的新词。
 
-| 维度 | 生成要求 |
-|------|----------|
-| product | 品名、材质、品类、供应/出口侧表达；中英文按市场需要 |
-| scenario | 应用场景 × 产品，贴近真实采购语境 |
-| buyer | 买家类型、角色、进口商/分销商等 |
-| geo | 目标国家/地区 × 产品 × 采购意图；可用 `target_markets.languages` 做本地化 |
-| competitor | 竞品替代、竞品客户；无竞品时用品类头部品牌/替代方案词，勿编造不存在的具体公司名 |
+- 当地行业表达持续找到高价值新公司时，可以保留原词并延伸到相邻城市。例如 `Holzfachhandel München` 在慕尼黑找到多家合适的木材经销商，可试 `Holzfachhandel Augsburg`。新城市的效果留待验证。
+- 近义词反复命中同一批公司时，可以减少重叠，尝试尚未覆盖的买家、用途或地区。若公司资料或用户反馈证实找到的多是非目标同行，可改搜当地经销、工程或选材服务。仅凭没有新增无法判断落选原因。
+- 单次零候选、失败、未执行、核实未完、缓存或待评分都不足以淘汰一个方向。结合当前画像、用户要求和覆盖缺口自主取舍，无需凑新词比例。市场或客户范围已变时，只参考仍适用的经验。
 
-#### `search_queries`（可执行搜索句）
+## 决定在哪些市场、用什么语言找
 
-- 至少覆盖 **4** 个维度（争取 5 个）
-- **R1**：条数按任务指令中的 R1 目标。普通产品 / 场景 / 买家 / 地理 / 竞品替代检索句；**不要** `site_id`；**不要**写 `site:` 等运算符
-- **R2**：每个当前启用社媒按任务指令中的 R2 目标出词。只给**当前启用**站点；每条必须有 `site_id`（登记表中的 id，如 `linkedin_company`）；query 仍是自然语言，**禁止** `site:` / `intitle:` / `inurl:` / `filetype:`。站点限定由后续搜索层的 `include_domains` 处理。可对同一句话按不同 `site_id` 各出一条。未启用站不出词
-- **R3**：条数按任务指令中的 R3 目标。**城市/区域 + 本地商户/品类意图**（如 `Bodenbelag Fachhandel München`、`flooring store Dallas Texas`）；`round=R3`；**不要** `site_id`；禁止 Google 运算符。优先 `dimension=geo` 或 `buyer`，可用 `scenario`；须含明确城市/都会区名，不要仅国家级地理句（那是 R1）。用更多地理位置与不同搜法接近该目标，禁止把同一句改写多遍凑数
-- **不要**生成 `round=R4`
-- **不设** `search_queries` 总数上限
-- 0 个启用站点 → 不要 R2 词；R1、R3 仍按任务指令中各自的目标
-- 尽可能达到各项目标。产品简单、再写会重复、空泛或脱离画像时，允许少于目标
-- 每条必须含：`id`、`query`、`dimension`、`language`、`priority`、`round`；R2 另含 `site_id`
-- `dimension`：`product` \| `scenario` \| `buyer` \| `geo` \| `competitor`
-- `priority`：`high` \| `medium` \| `low`
-- `round`：`R1` \| `R2` \| `R3`（扩展不要写 R4）
-- `language`：如 `en` / `zh` / `de` 等，与 query 实际语言一致
-- `id` 唯一，建议 `q_001` 起连续编号
-- **去重**：语义高度重复的合并；避免空泛无产品信息的词
-- **可靠**：不要捏造画像中不存在的认证、规格或竞品专名；不确定时用品类级表述
+结合用户本次要求、`target_markets.regions` 和 `buyer_personas[].regions` 确定重点市场。排除 `target_markets.excluded_regions` 及其下属地区。只有大区或没指定市场时，可按买家业务选择有依据的代表地区，摘要中说明选择范围。
 
-#### `stats`
+- 区分地区和语言限制。「只找德国企业」限定市场，「只用英语」才限定用语。用户明确限定语言时遵守该限制。画像的 `target_markets.languages` 提供语言线索，不与地区按位置配对。
+- 设想当地买家怎样称呼自己的品类、服务和门店，使用当地行业叫法、缩写和地名。非英语市场优先考虑当地用语，英语能找到其他国际渠道时再补充。多语市场根据具体客群择语，无需把每条词翻译成所有语言。
+- 将本地表达写进实际 `query`。`language` 按主要业务词标注语言代码。通用缩写、品牌或地名单独不能判定语言。例如 `WPC Terrassendielen Großhandel Deutschland` 用 `de`，`decking distributors Germany` 用 `en`。
 
-可省略，`keywords_save` 会按 `search_queries` 自动汇总；若自行填写须与列表一致。
+## 按渠道生成搜索词
 
-### Step 4：保存
+从以下角度整理 `dimensions` 短语，每条实际查询选择最贴切的一个主维度。没有依据的维度留空数组，按业务需要选择覆盖范围。
 
-调用 `lead-store.keywords_save`：
+- `product` 经营的品类、材质、产品线和行业叫法
+- `scenario` 使用产品的工程、服务、生产工序或配套用途
+- `buyer` 可能进货、集成或选材的企业类型
+- `geo` 目标地区及当地商户的经营范围
+- `competitor` 有依据的竞品经销渠道或替代品类
 
-- `product_id`
-- `expansion`：含 `dimensions`、`search_queries`（可含 `generated_at`；**不要**在 expansion 里再传冲突的 `product_id` 字段——工具侧会写入）
+让搜索句本身能定位买家。业务范围足够明确时可以省略产品名，如上表中的泳池和露台施工，单搜 `swimming pool` 则过宽。根据渠道选择能找到企业的表达，以下以德国和法国为例。
 
-若保存失败（校验错误），根据报错修正后重试，**禁止**写入残缺文件后假装成功。
+| 渠道 | 选词依据 | 示例 |
+| --- | --- | --- |
+| R1 全网 | 官网常见的品类目录、经营角色、工程服务和市场 | `négoce bois terrasse composite France` |
+| R2 LinkedIn | 企业简介中的行业身份、分销范围或专业方向 | `timber and decking distribution Germany` |
+| R2 Facebook | 本地商家展示的施工项目、服务和地区 | `pose de terrasses composites en Gironde` |
+| R3 地图 | 明确城市或都会区搭配商户类别或服务。同名城市补充行政区或国家 | `Holzfachhandel München`、`installateur de terrasses Bordeaux` |
 
-### Step 5：自检
+R2 只为本次启用的站点分别出词，带对应的 `site_id`。其他站点按其企业主页或项目展示特点选词。适用时可复用个别表达，避免整批照搬。没有启用站点时跳过 R2。
 
-保存后可 `keywords_get` 核对：
+按采购联系和定位精度安排探索顺序，不为客户类型或优先级分配固定比例。
 
-- 对照任务指令中的目标：R1 条数、每个启用社媒的 R2 条数、R3 条数是否接近各自的目标
-- 允许低于目标；低于目标不算失败，但摘要必须写明实际条数与原因
-- `by_dimension` 中至少 4 个维度 count > 0
-- 抽查 3～5 条是否像真人会搜的词
-- 所有 `round=R2` 均有 `site_id`，query 不含 `site:`；未启用站没有词
-- R3 无 `site_id`、无运算符；抽查含城市名，且不是同义反复
-- `by_round.R4` 为 0 或不出现
+- `high` 市场和采购角色明确，能准确找到目标企业
+- `medium` 业务相关，还需核实经营品类、选材权或采购职责
+- `low` 有依据的新用途或细分渠道，适用范围尚不明确
 
-远低于目标且摘要没有合理少写说明时，继续推理补充并再次 `keywords_save`。有合理少写说明则可结束。
+## 延续手工调整
 
-### Step 6：输出摘要
+任务提示中有手工词或待确认项时，用 `lead-store.keywords_get` 的 `view="manual"` 查看，按 `next_offset` 读完。有效手工词按原样计入对应渠道或站点目标，只补足缺口。即使多轮重复也只建议用户复核，不因效果改写、降级或暂停手工词。与当前市场、客户范围或站点冲突时，把生效手工词的原行编号和具体原因放入 `expansion.manual_review`。已有 `review_queries` 继续待确认，不占目标，不再生成。
 
-向用户展示：
+## 检查并保存
 
-- 产品 ID 与保存路径
-- 任务指令中的探索强度，以及 R1、R2、R3 各自的目标
-- 各轮实际条数对照目标；低于目标时用一句话说明原因
-- 总查询数与各维度分布
-- 每个维度 2～3 条代表性 `search_queries`（样例须含 **1～2 条 R3**；R2 样例带 `site_id`）
-- 下一步建议：探索页「开始 R1」（`discover-leads`）、「开始 R2」（`discover-leads-r2`）或「开始 R3」（`discover-leads-r3`）。
+提交前检查实际查询，尤其是高优先级词和省略产品名的词。
 
-## 输出要求
+1. 仅凭画像和查询能否判断要找哪类企业？删去只有宽泛关联的词，修正容易只找到同行的表达。不编造品牌、认证、规格、案例或采购事实。
+2. 同一渠道、站点和市场中，预期找到相同企业群体且意图相同的近义词或词序变化只留一条。保留能触达不同角色、地区或语言群体的查询。
+3. 逐个检查重点市场在实际查询中是否有适用的本地表达，业务词与语言标记是否一致。仅换标签或只在 `dimensions` 中列出地名不算覆盖。检查 R2 各站点的表达是否合适、R3 是否有明确城市或都会区。
+4. 每个渠道或站点的数量目标由各市场共享。优先补有依据的缺口，不给市场或语言分配固定比例。继续扩充会重复、空泛或超出范围时可以少于目标。
 
-- 必须写入 `data/keywords/{product_id}/expansion.json`
-- `product_id` 与画像 ID 一致
-- 各轮尽量接近任务指令中的目标；允许少于目标，但摘要须对照说明
-- 至少覆盖 4 个维度
+为每条提交的词写明 `buyer_type` 和 `intent`，有明确市场时写 `market`。用业务员能看懂的短句说明采购联系。例如 `Holzfachhandel München` 寻找德国木材经销商，意图是找经营户外木材、可能引入塑木露台板的渠道商。
 
-## 错误处理
+调用 `lead-store.keywords_save` 一次提交五维短语和**下一版全部智能体搜索词**，包括原样保留的旧词、改写词和新增词。只交新增词会丢失要保留的旧词。手工词由工具自动合并，不重复提交。当前词表无法安全读取或合并后没有有效词时保留原词表，按失败收尾。
 
-| 情况 | 处理 |
-|------|------|
-| 画像不存在 | 提示先运行 `extract-product-profile` |
-| 画像为 `draft` | 列出 `missing_fields`，引导补全 |
-| `keywords_save` 校验失败 | 展示错误并修正后重试，不宣称已完成 |
-| 远低于目标且无摘要说明 | 继续生成并再次保存 |
-| 有合理少写说明 | 可以结束 |
-| 维度不足 | 继续生成并再次保存 |
+输入校验失败时修正后重新提交。词表、画像或站点已变更时结束任务并提示重新扩展。成功后用保存回执核对条数、语言和维度，仅在结果存疑时用 `lead-store.keywords_get` 回查。
 
-## 输出 Schema（KeywordExpansion）
+## 完成任务
 
-路径：`data/keywords/{product_id}/expansion.json`
+按 AGENTS.md 调用 `lead-store.task_done`，等待桌面确认。保存失败且无法修正时说明原因。成功后用简短中文汇报：
 
-示例只演示字段，不是完整词表。条数按任务指令中的 R1、R2、R3 目标生成。
-
-```json
-{
-  "product_id": "prod_...",
-  "generated_at": "ISO8601",
-  "dimensions": {
-    "product": ["..."],
-    "scenario": ["..."],
-    "buyer": ["..."],
-    "geo": ["..."],
-    "competitor": ["..."]
-  },
-  "search_queries": [
-    {
-      "id": "q_001",
-      "query": "industrial ball valve distributor Europe",
-      "dimension": "buyer",
-      "language": "en",
-      "priority": "high",
-      "round": "R1"
-    },
-    {
-      "id": "q_002",
-      "query": "industrial ball valve distributor Europe",
-      "dimension": "buyer",
-      "language": "en",
-      "priority": "high",
-      "round": "R2",
-      "site_id": "linkedin_company"
-    },
-    {
-      "id": "q_003",
-      "query": "Bodenbelag Fachhandel München",
-      "dimension": "geo",
-      "language": "de",
-      "priority": "high",
-      "round": "R3"
-    }
-  ],
-  "stats": {
-    "total_queries": 3,
-    "by_round": { "R1": 1, "R2": 1, "R3": 1 },
-    "by_dimension": { "buyer": 2, "geo": 1 }
-  }
-}
-```
-
-## 示例对话
-
-> 产品画像 prod_20260712_001 已就绪，请扩展关键词。
-
-> 基于当前塑木产品画像，生成获客搜索词。
-
-## 流水线
-
-- 上一步：`extract-product-profile`
-- 下一步：`discover-leads`（R1）；R2 用 `discover-leads-r2`；R3 用 `discover-leads-r3`
+- 产品 ID、保存路径、探索强度、总数和维度分布。概括实际覆盖的市场、语言和客户群体。未覆盖的重点市场说明原因，不能从语言统计推断国家。
+- R1、每个启用的 R2 站点和 R3 的实际条数与目标。低于目标时简述原因。
+- 从已保存的查询中共选 3～5 条，不足时按实际展示，尽量体现不同市场、语言和渠道。列出渠道、语言、原句，简述找谁、为什么可能采购。R2 标明站点和选择理由。有关联或场景方向时至少举一例，有 R3 时包含 1～2 条地图词。
+- 在这些例子中说明保留、调整或新增的依据，分清已观察到的结果和下一轮想验证的方向。引用历史时给出日期、渠道、站点和原句，同日多次运行时补充时间或运行编号，方便在「获客探索 → 本次搜索词」核对。历史不足时简述画像依据。调整理由只写在会话里。
+- 汇报手工保留数量，有待确认词时说明原因及「获客探索 → 编辑关键词」入口。根据实际有词的渠道建议下一步探索。

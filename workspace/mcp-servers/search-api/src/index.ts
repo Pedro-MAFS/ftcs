@@ -2,6 +2,13 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { tracedSearch } from "../../shared/search-trace.mjs";
+
+const traceParams = {
+  _ticket: z.string().optional().describe('Desktop runtime only; omit.'),
+  query_id: z.string().optional().describe('词表原编号，如 q_001。补搜和详情用所属主词编号'),
+  purpose: z.enum(['primary','supplement']).optional().describe('原词主搜用 primary，补查官网或详情用 supplement'),
+};
 import { readCache, writeCache } from "./cache.js";
 import { GatewaySearchError, searchViaGateway } from "./gateway.js";
 import { findProjectRoot } from "./paths.js";
@@ -28,6 +35,7 @@ server.tool(
   "search_web",
   "Search the web and return structured results (title, url, snippet). Uses cache; official channel bills via token gateway. Optional include_domains is forwarded to Tavily (R2). Without it, R1 sends exclude_domains for social/directory hosts.",
   {
+    ...traceParams,
     query: z.string().describe("Search query string"),
     language: z.string().default("en").describe("Language hint for cache key, e.g. en, de"),
     num_results: z.number().int().min(1).max(10).default(5).describe("Max results to return"),
@@ -37,7 +45,8 @@ server.tool(
       .optional()
       .describe("Optional host/path prefixes for Tavily include_domains, e.g. linkedin.com/company"),
   },
-  async ({ query, language, num_results, include_domains }) => {
+  async (input) => tracedSearch("search-api_search_web", input, async () => {
+    const { query, language, num_results, include_domains } = input;
     const root = findProjectRoot();
     const provider = getSearchProvider();
     const gateway = isGatewayProvider(provider);
@@ -139,7 +148,7 @@ server.tool(
         ],
       };
     }
-  }
+  })
 );
 
 server.tool(

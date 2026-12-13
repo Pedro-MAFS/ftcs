@@ -126,6 +126,7 @@ export function buildFailedCompanyIntelligence(
 }
 
 export const RawLeadSchema = z.object({
+  first_discovery: z.boolean().optional(),
   id: z.string(),
   product_id: z.string(),
   discovered_at: z.string(),
@@ -145,6 +146,7 @@ export const RawLeadSchema = z.object({
 export type RawLead = z.infer<typeof RawLeadSchema>;
 
 export const RawLeadInputSchema = RawLeadSchema.omit({
+  first_discovery: true,
   id: true,
   discovered_at: true,
 }).extend({
@@ -155,6 +157,11 @@ export const RawLeadInputSchema = RawLeadSchema.omit({
 export type RawLeadInput = z.infer<typeof RawLeadInputSchema>;
 
 export const ExplorationRunSchema = z.object({
+  keyword_version_id: z.string().optional(),
+  planned_query_ids: z.array(z.string()).optional(),
+  excluded_queries: z.array(z.object({ query_id: z.string(), reason: z.string() })).optional(),
+  r2_domains: z.record(z.array(z.string())).optional(),
+  query_tracking_version: z.number().optional(),
   id: z.string(),
   product_id: z.string(),
   started_at: z.string(),

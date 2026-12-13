@@ -1,9 +1,3 @@
-import {
-  isOfficeExtractExtension,
-  officeSidecarRelPath,
-} from './profile-office-extract'
-import { isPdfExtension } from './profile-pdf-extract'
-
 export interface SourcesManifest {
   product_id?: string
   created_at?: string
@@ -23,32 +17,37 @@ function slashPath(value: unknown): string {
   return String(value ?? '').replace(/\\/g, '/')
 }
 
-/**
- * 资料库相对路径 → inputs 下 Agent 可读路径。
- * Office / PDF：library_path 为原件，映射到侧车 .txt。
- */
-export function inputsPathFor(manifest: SourcesManifest, libraryPath: string): string {
-  const lib = slashPath(libraryPath)
-  const candidateLibs =
-    isOfficeExtractExtension(lib) || isPdfExtension(lib)
-      ? [officeSidecarRelPath(lib), lib]
-      : [lib]
+// Compare normalized origins, retaining the original spelling for display.
+// A slash on a non-root path, query string or fragment may identify another page.
+export function websiteKey(value: unknown): string {
+  const raw = String(value ?? '').trim()
+  try {
+    const url = new URL(raw)
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.href
+  } catch { /* Leave legacy non-URLs comparable by their original text. */ }
+  return raw
+}
 
-  for (const candidate of candidateLibs) {
-    const listed = (manifest.files ?? []).find((item) => {
-      const n = slashPath(item)
-      return (
-        n === candidate ||
-        n.endsWith(`/inputs/${candidate}`) ||
-        n.endsWith(`/${candidate}`)
-      )
-    })
-    if (listed) return slashPath(listed)
+export function dedupeWebsites<T extends Record<string, unknown>>(sources: T[]): T[] {
+  const positions = new Map<string, number>()
+  const result: T[] = []
+  for (const source of sources) {
+    const key = source.type === 'website' && websiteKey(source.url)
+    const index = key ? positions.get(key) : undefined
+    if (index === undefined) {
+      if (key) positions.set(key, result.length)
+      result.push(source)
+    } else {
+      // Keep the first URL and fill missing metadata from later citations.
+      result[index] = { ...source, ...result[index] }
+    }
   }
+  return result
+}
 
-  const id = manifest.product_id || 'unknown'
-  const preferred = candidateLibs[0] ?? lib
-  return `data/products/${id}/inputs/${preferred}`
+// source_inputs.library_path always identifies the original selected file.
+export function inputsPathFor(manifest: SourcesManifest, libraryPath: string): string {
+  return `data/products/${manifest.product_id || 'unknown'}/inputs/${slashPath(libraryPath)}`
 }
 
 function isBookmarkFilePath(
@@ -69,13 +68,14 @@ function isBookmarkFilePath(
 export function mergeSourceInputs(
   profileSourceInputs: unknown,
   manifest: SourcesManifest,
+  documentsRead?: ReadonlySet<string>,
 ): Record<string, unknown>[] {
   const existing = Array.isArray(profileSourceInputs)
-    ? profileSourceInputs.filter(isRecord)
+    ? dedupeWebsites(profileSourceInputs.filter(isRecord))
     : []
   if (existing.some((item) => item.type === 'manual')) return existing
 
-  const sources = manifest.source_inputs ?? []
+  const sources = Array.isArray(manifest.source_inputs) ? manifest.source_inputs : []
   const websiteLibraryPaths = sources
     .filter((item) => item.type === 'website' && item.library_path)
     .map((item) => slashPath(item.library_path))
@@ -89,15 +89,17 @@ export function mergeSourceInputs(
   for (const item of sources) {
     if (item.type !== 'website') continue
     const url = String(item.url ?? '').trim()
-    if (!url || seenUrls.has(url)) continue
-    seenUrls.add(url)
-    const prev = existing.find((row) => row.type === 'website' && String(row.url ?? '') === url)
-    requiredWebsites.push(prev ? { ...prev } : { type: 'website', url, crawled_at: fallbackTime })
+    const key = websiteKey(url)
+    if (!key || seenUrls.has(key)) continue
+    seenUrls.add(key)
+    const prev = existing.find((row) => row.type === 'website' && websiteKey(row.url) === key)
+    // Selecting a bookmark alone does not establish that its page was read.
+    requiredWebsites.push(prev ? { ...prev } : { type: 'website', url })
   }
 
   const extraWebsites = existing.filter((row) => {
     if (row.type !== 'website') return false
-    const url = String(row.url ?? '').trim()
+    const url = websiteKey(row.url)
     return Boolean(url) && !seenUrls.has(url)
   })
 
@@ -112,15 +114,19 @@ export function mergeSourceInputs(
     const prev = existing.find(
       (row) => row.type === 'file' && slashPath(row.path) === filePath,
     )
-    requiredFiles.push(
-      prev ? { ...prev, path: filePath } : { type: 'file', path: filePath, uploaded_at: fallbackTime },
-    )
+    const row = prev ? { ...prev, path: filePath } : { type: 'file', path: filePath, uploaded_at: fallbackTime }
+    if (documentsRead && /\.(docx|xlsx|pptx|pdf)$/i.test(filePath) && (!prev?.note || prev.note === '已选择，未确认读取')) {
+      Object.assign(row, { note: documentsRead.has(filePath) ? '已读取，未标注采用位置' : '已选择，未确认读取' })
+    }
+    requiredFiles.push(row)
   }
 
   const extraFiles = existing.filter((row) => {
     if (row.type !== 'file') return false
     const filePath = slashPath(row.path)
     if (!filePath || seenPaths.has(filePath)) return false
+    // Derived or obsolete entries in files[] are not user-selected sources.
+    if (seenPaths.size && manifest.files?.some(path => slashPath(path) === filePath)) return false
     return !isBookmarkFilePath(filePath, bookmarkPaths, websiteLibraryPaths)
   })
 

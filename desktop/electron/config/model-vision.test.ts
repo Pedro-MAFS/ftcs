@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   buildOpenCodeModelConfig,
+  documentVisionEnabled,
   buildOpenCodeModelConfigFromGateway,
   gatewayModelSupportsImage,
   mapGatewayTypesToModalities,
@@ -10,6 +11,20 @@ import {
 } from './model-vision'
 
 describe('model-vision', () => {
+  it('only enables document images for the active image-capable model', () => {
+    const provider = {
+      custom: { models: { 'vendor/vision': buildOpenCodeModelConfig('v', true) } },
+      'ftcs-gateway': { models: {
+        plain: buildOpenCodeModelConfigFromGateway('plain', ['txt']),
+        vision: buildOpenCodeModelConfigFromGateway('vision', ['txt', 'image']),
+      } },
+    }
+    assert.ok(documentVisionEnabled({ model: 'custom/vendor/vision', provider }))
+    assert.ok(documentVisionEnabled({ model: 'ftcs-gateway/vision', provider }))
+    assert.equal(documentVisionEnabled({ model: 'ftcs-gateway/plain', provider }), false)
+    assert.equal(documentVisionEnabled({ model: 'unknown', provider }), false)
+  })
+
   it('normalizes provider-prefixed model ids', () => {
     assert.equal(normalizeModelRawId('deepseek/deepseek-v4-flash-vision-exp'), 'deepseek-v4-flash-vision-exp')
     assert.equal(normalizeModelRawId('glm/glm-5.3'), 'glm-5.3')

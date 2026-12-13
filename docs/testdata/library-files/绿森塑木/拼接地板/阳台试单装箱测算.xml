@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<packingPlan project="LS-QD-2612" revision="B" status="draft" simulated="true">
+  <description>鹿特丹样板阳台的大货试算。包装、重量和采购数量均为模拟数据，不含快递寄样。</description>
+  <dimensionsSource>https://lvsenwpc.com/gjxlgj</dimensionsSource>
+  <destination country="NL" city="Rotterdam" />
+  <line sku="COTL-01" color="S1" unit="tile">
+    <name>橡木色拼接地板</name>
+    <dimensions unit="mm" length="300" width="300" thickness="24" />
+    <ordered>400</ordered>
+    <carton unitsPerCarton="10" grossKg="11.20" count="40" />
+    <shippingMark>NL042-TILE-001 至 NL042-TILE-040</shippingMark>
+  </line>
+  <line sku="COTL-08" color="S1" unit="strip">
+    <name>橡木色收边条</name>
+    <dimensions unit="mm" length="300" width="80" thickness="24" />
+    <ordered>80</ordered>
+    <carton unitsPerCarton="20" grossKg="6.50" count="4" />
+    <shippingMark>NL042-EDGE-001 至 NL042-EDGE-004</shippingMark>
+  </line>
+  <instructions>
+    <label>Print the SKU, finish code and carton number on both short sides.</label>
+    <note>同色分箱，外箱毛重已含纸箱，未计托盘。门口收边长度变更后需重新计算箱数。</note>
+    <note>只统计阳台两项。露台地板、墙板及围栏另行核算。</note>
+  </instructions>
+</packingPlan>

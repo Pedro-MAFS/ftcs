@@ -5,10 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   DEFAULT_EXPLORE_R2_SITES,
-  formatEnabledR2SitesForPrompt,
   formatR2IncludeDomainsForPrompt,
   listExploreR2Sites,
   parseExploreR2SitesYaml,
+  planR2Search,
   setExploreR2SiteEnabled,
 } from './r2-sites'
 
@@ -88,24 +88,31 @@ test('missing yaml falls back to DEFAULT_EXPLORE_R2_SITES', () => {
   assert.equal(sites.filter((s) => s.enabled).map((s) => s.id).join(','), 'linkedin_company,facebook_page')
 })
 
-test('formatEnabledR2SitesForPrompt lists enabled sites', () => {
-  const text = formatEnabledR2SitesForPrompt(listExploreR2Sites(fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-r2-'))))
-  assert.match(text, /linkedin_company/)
-  assert.match(text, /facebook_page/)
-  assert.doesNotMatch(text, /instagram/)
-})
-
-test('formatEnabledR2SitesForPrompt tells model to skip R2 when none enabled', () => {
-  const text = formatEnabledR2SitesForPrompt(
-    DEFAULT_EXPLORE_R2_SITES.map((site) => ({ ...site, enabled: false })),
-  )
-  assert.match(text, /不要生成 round=R2/)
-})
-
 test('formatR2IncludeDomainsForPrompt lists yaml include_domains originals', () => {
   const text = formatR2IncludeDomainsForPrompt(DEFAULT_EXPLORE_R2_SITES)
   assert.match(text, /linkedin_company/)
   assert.match(text, /linkedin\.com\/company/)
   assert.match(text, /facebook\.com/)
   assert.match(text, /不要写 site:/)
+})
+
+test('planR2Search counts saved queries against the registry and lists each relevant site once', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-r2-plan-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(root, 'config'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'config/explore-r2-sites.yaml'), SAMPLE_YAML, 'utf8')
+  const skipped = [
+    { round: 'R2' },
+    { round: 'R2', site_id: 'x' },
+    { round: 'R1', site_id: 'facebook_page' },
+  ]
+  assert.deepEqual(planR2Search(root, skipped), { count: 0, sites: [] })
+  const plan = planR2Search(root, [
+    ...skipped,
+    { round: 'R2', site_id: 'instagram' },
+    { round: 'R2', site_id: 'instagram' },
+    { round: 'R2', site_id: 'linkedin_company' },
+  ])
+  assert.equal(plan.count, 3)
+  assert.deepEqual(plan.sites.map((site) => site.id), ['linkedin_company', 'instagram'])
 })

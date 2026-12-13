@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import type { SearchPlan } from './keyword-versions.js'
+import { statSync, appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
   CompanyIntelligence,
@@ -43,6 +44,25 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+// The local MCP serializes these synchronous writes. Invalidate on external file changes.
+let priorCompanies: { stamp: string; keys: Set<string> } | undefined
+function leadStamp(root: string, pid: string) {
+  const files = (['R1','R2','R3','R4'] as const).map(round => getRawLeadsPath(root,pid,round))
+  return [root, pid, ...[...files, getScoredLeadsPath(root,pid)].map(file => {
+    const st = statSync(file,{throwIfNoEntry:false,bigint:true})
+    return st ? String(st.mtimeNs) + ':' + st.size : '-'
+  })].join('|')
+}
+
+function priorKeys(root: string, pid: string) {
+  const stamp = leadStamp(root,pid)
+  if (priorCompanies?.stamp === stamp) return priorCompanies.keys
+  const keys = new Set(listRawLeads(root,pid).map(getDedupeKey))
+  for (const lead of loadScoredLeads(root,pid)?.leads ?? []) keys.add(lead.dedupe_key)
+  priorCompanies = { stamp, keys }
+  return keys
+}
+
 export function appendRawLead(
   root: string,
   productId: string,
@@ -57,9 +77,20 @@ export function appendRawLead(
     round,
   });
 
+  let prior: Set<string> | undefined
+  if (lead.run_id) {
+    try {
+      prior = priorKeys(root, productId)
+      lead.first_discovery = !prior.has(getDedupeKey(lead))
+    } catch { priorCompanies = undefined } // Damaged older files cannot prove first discovery.
+  }
   const rawPath = getRawLeadsPath(root, productId, round);
   mkdirSync(dirname(rawPath), { recursive: true });
   appendFileSync(rawPath, `${JSON.stringify(lead)}\n`, "utf8");
+  if (prior) {
+    prior.add(getDedupeKey(lead))
+    try { priorCompanies = {stamp: leadStamp(root,productId), keys: prior} } catch { priorCompanies = undefined }
+  }
   return lead;
 }
 
@@ -135,9 +166,11 @@ export function countUniqueLeadDomains(leads: RawLead[]): number {
 export function createExplorationRun(
   root: string,
   productId: string,
-  rounds: ExplorationRun["rounds"]
+  rounds: ExplorationRun["rounds"],
+  plan?: SearchPlan
 ): ExplorationRun {
   const run: ExplorationRun = ExplorationRunSchema.parse({
+    ...(plan && { ...plan, query_tracking_version: 1 }),
     id: generateRunId(root),
     product_id: productId,
     started_at: nowIso(),
@@ -211,6 +244,11 @@ export function updateExplorationRun(
   const updated = ExplorationRunSchema.parse({
     ...existing,
     ...patch,
+    keyword_version_id: existing.keyword_version_id,
+    planned_query_ids: existing.planned_query_ids,
+    excluded_queries: existing.excluded_queries,
+    r2_domains: existing.r2_domains,
+    query_tracking_version: existing.query_tracking_version,
     id: existing.id,
     product_id: existing.product_id,
     api_usage: {

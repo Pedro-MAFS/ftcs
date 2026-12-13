@@ -12,19 +12,17 @@
 4. 不要把书签文件 `www.example-valves.com.md` 当作说明书
 5. `product_save`，`source_inputs` 同时含 website 与 file
 
-## 预期 source_inputs
+## 提交给 product_save 的 source_inputs
 
 ```json
 [
   {
     "type": "website",
-    "url": "https://example-valves.com",
-    "crawled_at": "2026-08-18T00:00:00.000Z"
+    "url": "https://example-valves.com"
   },
   {
     "type": "file",
-    "path": "data/products/prod_20260818_001/inputs/绿森/说明.md",
-    "uploaded_at": "2026-08-18T00:00:00.000Z"
+    "path": "data/products/prod_20260818_001/inputs/绿森/说明.md"
   }
 ]
 ```

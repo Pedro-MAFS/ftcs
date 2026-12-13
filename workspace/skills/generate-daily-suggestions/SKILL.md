@@ -11,7 +11,7 @@ description: 桌面生成「今日工作」时使用。结合工作区近期业�
 
 - **首次为一个产品开发客户。** 录入产品资料 → 生成产品画像 → 按目标市场和买家类型扩展关键词 → 开展 R1 全网搜索、R2 社媒发现、R3 地图发现 → 对原始线索评分、去重 → 为值得重点开发且缺少合适收件人的公司补充联系人（可选）→ 面向公司或具体联系人生成开发信 → 由业务员审核，并决定是否发送。
 - **持续开发。** 通常每隔 3～5 天可以沿用该产品的画像和关键词，再开展一轮 R1、R2、R3 探索。新线索同样经过评分、去重，业务员可为高价值线索补充联系人，再生成、审核开发信。是否值得今天再探索，可以结合该产品上次实际探索的时间、结果和现有线索的跟进进度判断。
-- **调整关键词。** 如果同一产品连续几轮探索发现的新线索越来越少，可以回看各渠道用了哪些词、实际执行了多少查询、找到多少新公司，再考虑按买家类型、用途或地区重新扩展关键词，用新词继续探索。
+- **调整关键词。** 先看当前词表在各渠道实际跑过哪些词。新版还没跑过，或只执行了少数词时，可以先用现有词继续找客户。新公司尚未评分时，可以先评分再判断质量。若同一产品在执行规模相近的几轮探索中反复命中老公司，且还有合适的买家类型、用途或地区未覆盖，可以建议重新扩展，写明观察到的情况和值得尝试的方向。单次零结果、请求失败、核实未完或反复使用缓存都不足以说明需要换词。生成建议时保留原词表，由业务员在产品画像页启动扩展。
 
 ### 2. 跟踪往来
 
@@ -39,9 +39,10 @@ description: 桌面生成「今日工作」时使用。结合工作区近期业�
 | --- | --- |
 | `data/library/files/` | 用户录入的原始文件和网站书签都在这里，可按子目录组织。通过「添加网站」保存的书签是含网址的 Markdown 文件，也可用于生成画像。 |
 | `data/products/<product_id>/profile.json` | 产品、目标市场、买家类型和画像状态。同目录的 `inputs/` 是建立画像时选用的原始资料。 |
-| `data/keywords/<product_id>/expansion.json` | 为该产品准备的搜索词，按 R1、R2、R3 渠道区分。 |
-| `data/exploration/<product_id>/runs/<run_id>.json` | 一次实际探索的渠道（`rounds`）、状态、时间和结果。 |
-| `data/leads/<product_id>/` | `raw/<round>.jsonl` 每行一条原始线索。`scored.json` 的 `leads` 保存保留的公司、评分和联系人。`discarded.json` 保存去重淘汰的记录。 |
+| `data/keywords/<product_id>/expansion.json` | 当前词表及 `version_id`。同目录 `history/<keyword_version_id>.json` 保存探索当时的词表。`query_id` 只对应当版 `search_queries[].id`，跨版本可能复用。 |
+| `data/exploration/<product_id>/runs/<run_id>.json` | 按 `started_at` 看各渠道（`rounds`）近期的探索。`keyword_version_id` 指向当时的词表，`planned_query_ids` 是计划。`leads_found` 是原始写入量，不能据此判断新增公司数。因探索结果建议重新扩词时，引用促成这次建议的同产品探索记录（`exploration_run`），便于和上次扩词区分。 |
+| `data/exploration/<product_id>/query-events/<run_id>.jsonl` | 怀疑重复或产出变化时再查。按 `call_id` 配对 `search_begin` 的主搜（`role=primary`）和 `search_finish`，核对 `ok`、`cached` 及候选核实进度 `query_progress`。按 `query_id` 看 `company_hit`，`action=skipped` 表示命中库内公司，即使没有新增原始行也会留下记录。`appended` 且 `first=true` 才记首次发现。缺记录时保留未知。 |
+| `data/leads/<product_id>/` | `raw/<round>.jsonl` 每行一条原始线索。`scored.json` 的 `leads` 保存保留的公司、评分和联系人。被合并的记录通过 `discarded.json` 的 `kept_lead_id` 查当前评分。按公司去重，`tier=high` 只算一次高价值。 |
 | `data/emails/<lead_id>/` | `draft.json` 是公司稿，`<recipient_key>/draft.json` 是个人稿。`status` 是审核状态，例如 `pending_review` 表示待审。有 `outreach` 时可按账号和请求 ID 对照邮箱的投递记录。 |
 | `data/mail/workspace.json` | `active_account_id` 指向当前托管账号。下文邮箱文件均在 `data/mail/accounts/<active_account_id>/` 下。 |
 | 邮箱的 `contacts.jsonl` 和 `messages/YYYY-MM.jsonl` | 联系人资料和按首次入库 UTC 月份分片的收发记录。`conversation_contact_ids` 关联联系人，`message_id` 是 FTCS 本地消息 ID。`ingested_at` 是入库时间，`occurred_at` 是实际往来时间。 |

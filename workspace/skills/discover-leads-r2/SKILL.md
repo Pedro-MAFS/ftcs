@@ -39,7 +39,6 @@ outputs:
 - MCP `lead-store`、`search-api`、`chrome-devtools`（user-chrome-devtools）已配置
 - `data/products/{product_id}/profile.json` 存在且 `status == "ready"`
 - `data/keywords/{product_id}/expansion.json` 已生成，且至少有 1 条合格 R2 词（`round=R2` 且有可解析的 `site_id`）
-- 工作区有 `config/explore-r2-sites.yaml`（读不到则用下文对照表）
 
 ## 输入参数
 
@@ -62,19 +61,7 @@ outputs:
 
 ## `site_id` → `include_domains`
 
-读取 `config/explore-r2-sites.yaml`，按词上的 `site_id` 取 `include_domains` 数组，**原样**传给 `search_web`。文件与下表冲突时 **以 yaml 为准**。
-
-| `site_id` | `include_domains` |
-|-----------|-------------------|
-| `linkedin_company` | `["linkedin.com/company"]` |
-| `facebook_page` | `["facebook.com"]` |
-| `instagram` | `["instagram.com"]` |
-| `x` | `["x.com"]` |
-| `tiktok` | `["tiktok.com"]` |
-
-yaml 中找不到该 `site_id`、或 `include_domains` 为空 → **跳过该词**，不当验收样本。无 `site_id` 的旧 R2 词同样跳过。
-
-**不要**按设置页 prefs 再过滤：prefs 只影响下次扩展出词；本次以 expansion 里已有的合格 R2 词为准。
+按词上的 `site_id` 查本次 `prepared.instructions` 中的站点对照表，将对应域名或路径原样组成 `include_domains` 数组交给 `search_web`。没有站点、对照表中未列出或没有可用域名的词直接跳过。设置页的站点开关在下次生成关键词时生效。
 
 ## 上限（必须遵守）
 
@@ -92,24 +79,18 @@ yaml 中找不到该 `site_id`、或 `include_domains` 为空 → **跳过该词
 ### Step 0：准备
 
 1. `lead-store.product_get` — 确认画像 ready
-2. `lead-store.keywords_get` — 读取 `search_queries`
+2. `lead-store.keywords_get` — 读取计划词。返回 `next_offset` 时用其值作为 `offset` 继续，直到为空。
 3. `search-api.search_usage` — 自定义通道确认日配额；官方通道以余额为准
-4. 读取 `config/explore-r2-sites.yaml`
-5. 筛出合格 R2 词（见 Step 1）。若数量为 0：**不要** `exploration_start`，提示先运行 `expand-keywords` 并确认设置页启用了社媒站点
-6. `lead-store.exploration_start({ product_id, rounds: ["R2"] })` — 记住 `run_id`
+4. 若计划词数为 0：**不要** `exploration_start`，提示先运行 `expand-keywords` 并确认设置页启用了社媒站点
+5. `lead-store.exploration_start({ product_id, rounds: ["R2"] })` — 记住 `run_id`
 
 维护计数：`search_calls`、`resolve_searches`（二次搜）、`crawl_pages`（仅官网打开）、`leads_found`、本词二次搜次数、本词官网打开次数。
 
-### Step 1：筛选 R2 词
+### Step 1：查看本次计划
 
-从 `search_queries` 筛选：
+桌面已按渠道、站点可用性、优先级和任务上限排好顺序。按 `search_queries` 顺序执行，向用户说明本次计划总数 `total`。结合 `market`、`buyer_type` 和 `intent` 理解搜索方向，最终以企业公开业务证据判断是否符合画像。
 
-- `round === "R2"`
-- 有非空 `site_id`，且 yaml/对照表能得到非空 `include_domains`
-
-按 `priority`：`high` → `medium` → `low`。取前 `max_queries` 条。
-
-向用户说明：本次 N 个 R2 词及各 `site_id`；被跳过的旧格式词（无 `site_id`）数量即可。
+主搜用原句、原语言和 `query_id: search_query.id`。为某家企业补搜或查询详情时沿用该编号并标记 `purpose: "supplement"`。每个词处理结束后提交 `query_progress`，有候选因出错或中断未核实时用 `partial` 并简述原因，正常完成用 `complete`。中途记录单个错误不提前结束整条词。
 
 ### Step 2：逐词 — 社媒搜索与解析官网（E-03）
 
@@ -117,8 +98,11 @@ yaml 中找不到该 `site_id`、或 `include_domains` 为空 → **跳过该词
 
 #### 2a. 社媒搜索
 
+逐条沿用词表中的原句、语言和站点。保留当地行业表达，不把不同站点的查询统一改写成英文。
+
 ```
 search-api.search_web({
+  query_id: search_query.id, purpose: "primary",
   query: search_query.query,
   language: search_query.language,
   num_results: <任务指令 search_num_results>,
@@ -160,6 +144,7 @@ search-api.search_web({
 
 ```
 search-api.search_web({
+  query_id: search_query.id, purpose: "supplement",
   query: "{company_name} official website {country_or_region?} {product_or_category?}",
   language: search_query.language,
   num_results: <任务指令 search_num_results>
@@ -267,6 +252,7 @@ lead-store.lead_append_raw({
 
 ```
 lead-store.lead_set_company_intelligence({
+  query_id: search_query.id,
   product_id,
   lead_id: "<已有原始线索 id>",
   businessModel: "...",
@@ -293,6 +279,7 @@ lead-store.lead_set_company_intelligence({
 
 ```
 lead-store.exploration_update({
+  query_progress: { query_id: search_query.id, state: "complete" },
   product_id,
   run_id,
   queries_executed: <累计>,
@@ -330,7 +317,6 @@ lead-store.exploration_finish({
 | 情况 | 处理 |
 |------|------|
 | 无 expansion.json 或无合格 R2 词 | 提示先运行 `expand-keywords`，并确认设置页启用了社媒站点 |
-| yaml 读不到 | 用上文对照表；仍找不到 `site_id` 则跳过该词 |
 | `DAILY_LIMIT_EXCEEDED` / 官方 402 | 停止，保存进度，告知用户 |
 | 社媒搜索失败 | 该词记 error，继续下一词；连续失败可 `finish` failed |
 | 官网超时 / 打不开 | 跳过该候选，不写 Lead |

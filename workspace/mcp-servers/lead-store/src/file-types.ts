@@ -20,20 +20,15 @@ export const IMAGE_EXTENSIONS = new Set([
   ".bmp",
 ]);
 
-export const SPECIAL_FILE_EXTENSIONS = new Set([
-  ".xlsx",
-  ".xls",
-  ".doc",
-  ".docx",
-  ".ppt",
-  ".pptx",
-]);
+export const OFFICE_EXTENSIONS = new Set([".docx", ".xlsx", ".pptx"]);
+const LEGACY_OFFICE_EXTENSIONS = new Set([".doc", ".xls", ".ppt"]);
 
 export type FileSupportStatus = "supported" | "office" | "image" | "pdf" | "special" | "unknown";
 
 export function getFileExtension(filePath: string): string {
   const dot = filePath.lastIndexOf(".");
-  if (dot === -1) {
+  const slash = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  if (dot <= slash + 1) {
     return "";
   }
   return filePath.slice(dot).toLowerCase();
@@ -50,17 +45,18 @@ export function classifyInputFile(filePath: string): FileSupportStatus {
   if (ext === ".pdf") {
     return "pdf";
   }
-  if (SPECIAL_FILE_EXTENSIONS.has(ext)) {
-    return "special";
-  }
+  if (OFFICE_EXTENSIONS.has(ext)) return "office";
+  if (LEGACY_OFFICE_EXTENSIONS.has(ext)) return "special";
   return "unknown";
 }
 
-export const SPECIAL_FILE_MESSAGE =
-  "该文件格式需专用解析器，当前版本暂不支持。请提供 txt/md/json/csv、图片、文字型 PDF，或提供公司网站 URL。";
+export function legacyOfficeMessage(filePath: string): string {
+  const ext = getFileExtension(filePath);
+  return `不支持旧版 ${ext} 文件，请先另存为 ${ext}x 后重新选择。`;
+}
 
 export const IMAGE_FILE_MESSAGE =
   "图片文件，请用 Read 多模态读取并提取产品信息。";
 
-export const PDF_FILE_MESSAGE =
-  "PDF 已在桌面端抽成 .txt 侧车，请 Read 侧车路径（.pdf.txt），不要 Read 原件。";
+export const DOCUMENT_FILE_MESSAGE =
+  "请使用 document-reader 的 document_info、document_search、document_read 阅读原件，图表和扫描件可用 document_render 查看或识别。";

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { getWorkspaceRoot } from '../config/paths'
-import { exploreRunTitle, isEligibleR2Query } from './r2-query'
+import { exploreRunTitle } from './r2-query'
 import { loadExpansion, type KeywordExpansion } from '../keywords/keywords-reader'
 
 export type ExploreTaskStatus =
@@ -91,14 +91,14 @@ function keywordsReadyTask(expansion: KeywordExpansion): ExploreTask {
     status: 'keywords_ready',
     title: '关键词扩展',
     subtitle: timeLabel
-      ? `expand-keywords 已完成 · ${timeLabel}`
-      : 'expand-keywords 已完成，可开始 R1 或 R2 探索',
+      ? `${expansion.change_source === 'manual' ? '手工编辑' : expansion.change_source === 'legacy' ? '旧词表' : '智能体扩展'} · ${timeLabel}`
+      : '词表已就绪，可按渠道开始探索',
     startedAt: expansion.generated_at,
     finishedAt: expansion.generated_at,
     totalQueries: total,
     queriesExecuted: 0,
     leadsFound: 0,
-    rounds: ['R1'],
+    rounds: [...new Set(expansion.search_queries.map(q => q.round))],
     dimensionCounts: dimensionCountsFromExpansion(expansion),
     sampleQueries: expansion.search_queries
       .slice(0, 5)
@@ -132,15 +132,13 @@ function runToTask(
   const finishedAt =
     raw.finished_at == null ? null : String(raw.finished_at)
 
-  const roundQueryCount = expansion
-    ? expansion.search_queries.filter((q) => {
-        if (!rounds.includes(String(q.round))) return false
-        if (String(q.round).toUpperCase() === 'R2') return isEligibleR2Query(q)
-        return true
-      }).length
-    : 0
-  const totalQueries =
-    roundQueryCount > 0 ? roundQueryCount : (expansion?.stats.total_queries ?? queriesExecuted)
+  const planned = Array.isArray(raw.planned_query_ids) ? raw.planned_query_ids.map(String) : []
+  const totalQueries = planned.length
+  const byId = new Map(expansion?.search_queries.map(q => [q.id, q]))
+  const rows = planned.flatMap(id => byId.get(id) ?? [])
+  const counts = Object.entries(DIM_LABELS).map(([key,label]) => ({
+    key, label, count: rows.filter(q => q.dimension === key).length,
+  }))
 
   let subtitle = ''
   if (status === 'running') {
@@ -165,11 +163,11 @@ function runToTask(
     leadsFound,
     leadsAfterDedupe,
     rounds,
-    dimensionCounts: expansion ? dimensionCountsFromExpansion(expansion) : [],
-    sampleQueries: [],
+    dimensionCounts: rows.length ? counts : [],
+    sampleQueries: rows.slice(0, 5).map(q => q.query),
     runPath: `data/exploration/${productId}/runs/${id}.json`,
     expansionPath: expansion
-      ? `data/keywords/${productId}/expansion.json`
+      ? `data/keywords/${productId}/history/${expansion.version_id}.json`
       : undefined,
   }
 }
@@ -226,10 +224,14 @@ export function listExploreTasks(
     tasks.push(keywordsReadyTask(expansion))
   }
 
+  const versions = new Map<string, KeywordExpansion | null>()
   for (const raw of runs) {
     const rec = asRecord(raw)
     if (!rec) continue
-    tasks.push(runToTask(rec, productId, expansion))
+    if (rec.product_id && rec.product_id !== productId) continue
+    const version = typeof rec.keyword_version_id === 'string' ? rec.keyword_version_id : ''
+    if (version && !versions.has(version)) versions.set(version, loadExpansion(productId, workspaceRoot, version))
+    tasks.push(runToTask(rec, productId, versions.get(version) ?? null))
   }
 
   const summary = {

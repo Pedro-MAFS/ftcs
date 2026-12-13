@@ -4,7 +4,9 @@ import { getWorkspaceRoot } from '../config/paths'
 
 export type ExplorationRunStatus = 'running' | 'completed' | 'failed'
 
-export interface ExplorationRun {
+import type { SearchPlan } from '../../../workspace/mcp-servers/lead-store/src/keyword-versions'
+export interface ExplorationRun extends Partial<SearchPlan> {
+  query_tracking_version?: number
   id: string
   product_id: string
   started_at: string
@@ -66,6 +68,11 @@ function parseRun(raw: Record<string, unknown>, fallbackProductId: string): Expl
         : 'completed'
 
   return {
+    keyword_version_id: typeof raw.keyword_version_id === 'string' ? raw.keyword_version_id : undefined,
+    planned_query_ids: Array.isArray(raw.planned_query_ids) ? raw.planned_query_ids.map(String) : undefined,
+    excluded_queries: Array.isArray(raw.excluded_queries) ? raw.excluded_queries : undefined,
+    r2_domains: raw.r2_domains as SearchPlan['r2_domains'],
+    query_tracking_version: typeof raw.query_tracking_version === 'number' ? raw.query_tracking_version : undefined,
     id: String(raw.id || ''),
     product_id: String(raw.product_id || fallbackProductId),
     started_at: String(raw.started_at || ''),

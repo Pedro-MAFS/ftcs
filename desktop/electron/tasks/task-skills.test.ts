@@ -29,6 +29,7 @@ test('skill preparation and write permissions stay scoped to the product, round 
     search_queries: [
       { round: 'R1', query: 'a' },
       { round: 'R2', site_id: 'linkedin_company', query: 'b' },
+      { round: 'R2', site_id: 'retired_site', query: 'ignored' },
       { round: 'R3', query: 'c' },
     ],
   })
@@ -137,14 +138,30 @@ test('skill preparation and write permissions stay scoped to the product, round 
     assert.throws(() => runner.authorize(context, { ...args, product_id: 'other' }))
     const done = await runner.done('s', { task_id: started.task_id, outcome: 'succeeded', message: '完成' })
     assert.equal(done.state, 'failed', '历史产物不能证明本次保存成功')
+    return 'prepared' in started ? started.prepared : undefined
   }
-  await run('expand-keywords', 'keywords_save', { product_id: 'p' }, {}, { product_id: 'p' })
+  const expansion = await run('expand-keywords', 'keywords_save', { product_id: 'p' }, {}, { product_id: 'p' })
+  const instructions = String(expansion?.instructions)
+  assert.match(instructions, /产品 ID：p\n探索强度：/)
+  assert.match(instructions, /R1 目标：\d+ 条/)
+  assert.match(instructions, /R3 目标：\d+ 条/)
+  assert.doesNotMatch(instructions, /keywords_save|代表词|维度|优先级/)
+  assert.match(instructions, /linkedin_company/)
+
+  // 站点偏好只在下次扩展时生效，已有词表仍可执行已登记的词。
+  write('data/prefs/explore-r2.json', { enabled: { linkedin_company: false, facebook_page: false } })
   for (const [round, skill] of [
     ['R1', 'discover-leads'],
     ['R2', 'discover-leads-r2'],
     ['R3', 'discover-leads-r3'],
   ] as const) {
-    await run(skill, 'exploration_start', { product_id: 'p' }, {}, { product_id: 'p', rounds: [round] })
+    const prepared = await run(skill, 'exploration_start', { product_id: 'p' }, {}, { product_id: 'p', rounds: [round] })
+    if (round === 'R2') {
+      const prompt = String(prepared?.instructions)
+      assert.match(prompt, /max_queries：1\b/)
+      assert.match(prompt, /linkedin_company.*linkedin\.com\/company/)
+      assert.doesNotMatch(prompt, /retired_site|facebook_page/)
+    }
   }
   await run('score-and-dedupe', 'leads_score_and_dedupe', { product_id: 'p' }, {}, { product_id: 'p' })
   await run(
@@ -164,5 +181,28 @@ test('skill preparation and write permissions stay scoped to the product, round 
   const slot = { product_id: 'p', lead_id: 'l', recipient_key: 'company' }
   await run('draft-outreach-email', 'email_draft_plan_slot', slot, { mode: 'slot' }, slot)
   await run('translate-outreach-email', 'email_draft_save_zh', slot, {}, slot)
-  assert.equal(records.filter((r) => r.finished_at).length, 11)
+
+  const withoutSocial = await runner.begin('s', {
+    protocol_version: 1,
+    request_id: randomUUID(),
+    task_type: 'expand-keywords',
+    scope: { product_id: 'p' },
+    parameters: {},
+  })
+  assert.ok('prepared' in withoutSocial && withoutSocial.prepared)
+  assert.match(String(withoutSocial.prepared.instructions), /R2：无启用站点/)
+  const save = { sessionID: 's', callID: 'save-queries', tool: 'lead-store_keywords_save', taskID: withoutSocial.task_id }
+  assert.equal(runner.authorize(save, { product_id: 'p' }), withoutSocial.task_id)
+  assert.throws(() => runner.authorize({ ...save, tool: 'search-api_search_web' }, {}))
+  write('data/keywords/p/expansion.json', {
+    product_id: 'p',
+    search_queries: [
+      { round: 'R1', query: 'widget distributors Germany' },
+      { round: 'R3', query: 'widget stockists Berlin' },
+    ],
+  })
+  runner.recordWrite(save, {})
+  const saved = await runner.done('s', { task_id: withoutSocial.task_id, outcome: 'succeeded', message: '已保存' })
+  assert.equal(saved.state, 'succeeded')
+  assert.equal(records.filter((r) => r.finished_at).length, 12)
 })

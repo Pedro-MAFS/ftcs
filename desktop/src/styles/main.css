@@ -5748,6 +5748,28 @@ textarea.text-input {
   border: 1px solid var(--border);
 }
 
+.version-bar,
+.kw-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.version-bar .text-input { width: auto; max-width: 100%; height: 30px; font-size: 12px }
+.version-bar summary, .explore-preview__query summary { cursor: pointer; color: var(--accent) }
+.kw-pending { padding: 8px 12px; border-bottom: 1px solid var(--border) }
+.kw-pending span { flex: 1 }
+.kw-more label { white-space: nowrap }
+.kw-intent {
+  max-width: 80%; padding: 0 8px; background: none; border: 0; color: var(--accent);
+  cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;
+}
+.kw-fields { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 8px; margin: 8px 0 }
+.explore-preview__query { line-height: 1.6 }
+.explore-preview__query > div { color: var(--text-muted) }
 .explore-preview__head {
   display: flex;
   align-items: center;
@@ -5765,6 +5787,7 @@ textarea.text-input {
 
 .explore-preview__filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -5783,7 +5806,7 @@ textarea.text-input {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 240px;
+  max-height: 360px;
   overflow: auto;
 }
 

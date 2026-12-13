@@ -24,6 +24,8 @@ import {
 import { expandGenerateSelection } from '../components/library/library-generate'
 import {
   hasOfficeGateFiles,
+  isLegacyOfficeFile,
+  legacyOfficeHint,
   listOfficeGateFiles,
   stripOfficeGateFiles,
 } from '../components/library/library-office'
@@ -837,15 +839,22 @@ function proceedAfterOfficeGate(pending: {
   confirmMessage: string
   officeCount: number
 }) {
+  const legacy = pending.filePaths.filter(isLegacyOfficeFile)
+  if (legacy.length && legacy.length === pending.filePaths.length && !pending.websitePaths.length) {
+    error.value = legacyOfficeHint(legacy)
+    return
+  }
+  const notice = legacy.length ? `将跳过 ${legacy.length} 个文件。${legacyOfficeHint(legacy)}` : ''
   if (pending.needsConfirm) {
     pendingGenerate = {
       websitePaths: [...pending.websitePaths],
       filePaths: [...pending.filePaths],
     }
-    confirmGenerateMessage.value = pending.confirmMessage
+    confirmGenerateMessage.value = notice ? `${pending.confirmMessage}\n\n${notice}` : pending.confirmMessage
     confirmGenerate.value = true
     return
   }
+  if (notice) showToast(notice)
   void runGenerate(pending.websitePaths, pending.filePaths)
 }
 

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  KeywordExpansionInputSchema,
+  KeywordExpansionSchema,
   KeywordExpansionWriteSchema,
   SearchQueryWriteSchema,
 } from "./keyword-types.js";
@@ -105,4 +107,27 @@ test("KeywordExpansionWriteSchema keeps R2 site_id", () => {
     expansionWithQueries([{ ...r2Query, site_id: "linkedin_company" }]),
   );
   assert.equal(parsed.search_queries[0].site_id, "linkedin_company");
+});
+
+test("keywords_save input exposes business fields only, and accepts a single relevant dimension", () => {
+  const input = KeywordExpansionInputSchema.parse(expansionWithQueries([{ ...r2Query, site_id: "linkedin_company" }]));
+  assert.deepEqual(Object.keys(input).sort(), ["dimensions", "search_queries"]);
+  assert.equal("id" in input.search_queries[0], false);
+  assert.equal(KeywordExpansionWriteSchema.parse(input).search_queries.length, 1);
+});
+
+test("empty queries, blank language and search operators are rejected even for R1", () => {
+  for (const query of ["  ", "site:example.org", "InTitle :dealer", "dealer INURL:retail", "filetype:pdf"]) {
+    assert.equal(SearchQueryWriteSchema.safeParse({ ...r2Query, round: "R1", query }).success, false);
+  }
+  assert.equal(SearchQueryWriteSchema.safeParse({ ...r2Query, round: "R1", language: " " }).success, false);
+  assert.equal(KeywordExpansionWriteSchema.safeParse(expansionWithQueries([])).success, false);
+});
+
+test("historical R4 and R2 without site_id remain readable but cannot be generated", () => {
+  for (const round of ["R4", "R2"]) {
+    const legacy = expansionWithQueries([{ ...r2Query, round }]);
+    assert.equal(KeywordExpansionSchema.safeParse(legacy).success, true);
+    assert.equal(KeywordExpansionWriteSchema.safeParse(legacy).success, false);
+  }
 });

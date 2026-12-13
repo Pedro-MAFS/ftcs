@@ -1,28 +1,33 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { businessTool, registerTaskTools } from "./task-tools.js";
+import { plannedQueries, isManual } from './keyword-versions.js'
+import { getDedupeKey } from './lead-scorer.js'
+import { businessTool, keywordReadContext, registerTaskTools } from "./task-tools.js";
 import { z } from "zod";
 import {
   classifyInputFile,
+  legacyOfficeMessage,
   IMAGE_FILE_MESSAGE,
-  PDF_FILE_MESSAGE,
-  SPECIAL_FILE_MESSAGE,
+  DOCUMENT_FILE_MESSAGE,
   SUPPORTED_TEXT_EXTENSIONS,
+  OFFICE_EXTENSIONS,
+  IMAGE_EXTENSIONS,
 } from "./file-types.js";
 import { ProductProfileInputSchema } from "./profile-types.js";
-import { computeReadiness, resolveStatus } from "./readiness.js";
 import { generateProductId } from "./product-id.js";
 import {
   ensureInputsDir,
+  evaluateProfile,
   getProjectRoot,
   listProfiles,
+  profileForReader,
   loadKeywords,
   loadProfile,
   saveKeywords,
   saveProfile,
 } from "./storage.js";
-import { KeywordExpansionInputSchema } from "./keyword-types.js";
+import { GeneratedExpansionSchema, keywordSaveReceipt } from "./keyword-types.js";
 import { RawLeadInputSchema } from "./lead-types.js";
 import { PersonInputSchema } from "./person-types.js";
 import {
@@ -62,9 +67,9 @@ registerTaskTools(server);
 
 businessTool(server,
   "product_save",
-  "Save or update a product profile. Auto-computes readiness score and status.",
+  "Save or update a product profile. Submit business fields and source references only. The server assigns status, readiness, version and all timestamps. Omit unchanged fields.",
   {
-    product_id: z.string().optional().describe("Existing product ID. Omit to create new."),
+    product_id: z.string().optional().describe("Use the product ID assigned by task_begin for this profile."),
     profile: ProductProfileInputSchema.describe("Product profile fields to save"),
   },
   async ({ product_id, profile }) => {
@@ -101,7 +106,7 @@ server.tool(
   },
   async ({ product_id }) => {
     const root = getProjectRoot();
-    const profile = loadProfile(root, product_id);
+    const profile = profileForReader(root, product_id);
     if (!profile) {
       return {
         isError: true,
@@ -160,14 +165,7 @@ server.tool(
   },
   async ({ profile }) => {
     const root = getProjectRoot();
-    const readiness = computeReadiness({
-      company: profile.company ?? {},
-      products: profile.products ?? [],
-      buyer_personas: profile.buyer_personas ?? [],
-      target_markets: profile.target_markets ?? {},
-      competitors: profile.competitors ?? [],
-    });
-    const status = resolveStatus(readiness);
+    const { readiness, status } = evaluateProfile(root, profile);
     return {
       content: [
         {
@@ -181,7 +179,7 @@ server.tool(
 
 server.tool(
   "file_classify",
-  "Classify an input file as supported text, image (multimodal Read), pdf sidecar, special (needs parser), or unknown.",
+  "Classify an input file as supported text, image (multimodal Read), PDF or modern Office (document-reader), special (legacy Office requiring user conversion), or unknown.",
   {
     file_path: z.string().describe("Path to the input file"),
   },
@@ -190,16 +188,16 @@ server.tool(
     const payload = {
       file_path,
       status,
-      supported_extensions: [...SUPPORTED_TEXT_EXTENSIONS].sort(),
+      supported_extensions: [...SUPPORTED_TEXT_EXTENSIONS, ...OFFICE_EXTENSIONS, ...IMAGE_EXTENSIONS, ".pdf"].sort(),
       message:
         status === "special"
-          ? SPECIAL_FILE_MESSAGE
+          ? legacyOfficeMessage(file_path)
           : status === "image"
             ? IMAGE_FILE_MESSAGE
-            : status === "pdf"
-              ? PDF_FILE_MESSAGE
+            : status === "pdf" || status === "office"
+              ? DOCUMENT_FILE_MESSAGE
               : status === "unknown"
-                ? "未知文件类型。请优先提供 txt/md/json/csv、图片、文字型 PDF，或提供公司网站 URL。"
+                ? "未知文件类型。请提供普通文本、图片、DOCX、XLSX、PPTX、PDF 或公司网站 URL。"
                 : null,
     };
     return {
@@ -230,13 +228,32 @@ businessTool(server,
 
 server.tool(
   "keywords_get",
-  "Load keyword expansion for a product.",
+  "读取词表。探索中按已固定的本次计划返回，next_offset 非空时继续翻页。view=manual 仅看手工词和待确认项。",
   {
     product_id: z.string(),
+    view: z.enum(['all','manual']).optional(),
+    offset: z.number().int().nonnegative().default(0),
+    _ticket: z.string().optional().describe('Desktop runtime only; omit.'),
   },
-  async ({ product_id }) => {
+  async ({ product_id, view, offset, _ticket }) => {
     const root = getProjectRoot();
-    const expansion = loadKeywords(root, product_id);
+    const { plan, base } = await keywordReadContext(_ticket, product_id)
+    if (plan) {
+      const {rows} = plannedQueries(root, product_id, plan)
+      const page = rows.slice(offset, offset + 15)
+      const next = offset + page.length
+      return { content: [{ type: "text", text: JSON.stringify({ product_id, total: rows.length,
+        search_queries: page, next_offset: next < rows.length ? next : null }) }] }
+    }
+    const expansion = loadKeywords(root, product_id, view === 'manual' ? base?.version ?? undefined : undefined);
+    if (view === 'manual' && expansion) {
+      const rows = [...expansion.search_queries.filter(isManual), ...expansion.review_queries ?? []]
+      const next = offset + 15
+      const page = rows.slice(offset, next)
+      return { content: [{ type: 'text', text: JSON.stringify({product_id,
+        search_queries: page.filter(q => !('reason' in q)), review_queries: page.filter(q => 'reason' in q),
+        next_offset: next < rows.length ? next : null}) }] }
+    }
     if (!expansion) {
       return {
         isError: true,
@@ -260,12 +277,12 @@ server.tool(
 
 businessTool(server,
   "keywords_save",
-  "Save keyword expansion generated by the agent (LLM). Requires a ready product profile. Validates schema and writes data/keywords/{product_id}/expansion.json.",
+  "保存五维短语与本次新生成的查询，每条必填 buyer_type、intent，有明确市场时填写 market。自动合并手工词，需暂停的手工词放入 expansion.manual_review。自动分配查询 ID、生成时间及统计，返回保存路径、各渠道、维度、语言标记及 R2 各站点的条数。",
   {
     product_id: z.string(),
-    expansion: KeywordExpansionInputSchema.omit({ product_id: true }),
+    expansion: GeneratedExpansionSchema,
   },
-  async ({ product_id, expansion }) => {
+  async ({ product_id, expansion }, context) => {
     const root = getProjectRoot();
     const profile = loadProfile(root, product_id);
     if (!profile) {
@@ -317,30 +334,9 @@ businessTool(server,
     }
 
     try {
-      const saved = saveKeywords(root, product_id, {
-        ...expansion,
-        product_id,
-      });
-
+      const saved = saveKeywords(root, product_id, expansion, context.base);
       return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              {
-                success: true,
-                product_id,
-                expansion_path: `data/keywords/${product_id}/expansion.json`,
-                stats: saved.stats,
-                dimensions_covered: Object.entries(saved.stats.by_dimension ?? {})
-                  .filter(([, count]) => count > 0)
-                  .map(([dimension]) => dimension),
-              },
-              null,
-              2
-            ),
-          },
-        ],
+        content: [{ type: "text", text: JSON.stringify(keywordSaveReceipt(saved), null, 2) }],
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -459,6 +455,8 @@ businessTool(server,
             {
               success: true,
               lead_id: saved.lead.id,
+              first_discovery: saved.lead.first_discovery,
+              dedupe_key: getDedupeKey(saved.lead),
               raw_path: `data/leads/${product_id}/raw/${round}.jsonl`,
             },
             null,
@@ -476,6 +474,7 @@ businessTool(server,
   {
     product_id: z.string(),
     lead_id: z.string(),
+    query_id: z.string().optional().describe("本次发现该公司的计划词编号"),
     businessModel: z.unknown().optional(),
     productsBrands: z.unknown().optional(),
     targetMarket: z.unknown().optional(),
@@ -591,7 +590,7 @@ businessTool(server,
     product_id: z.string(),
     rounds: z.array(z.enum(["R1", "R2", "R3", "R4"])).default(["R1"]),
   },
-  async ({ product_id, rounds }) => {
+  async ({ product_id, rounds }, context) => {
     const root = getProjectRoot();
     const profile = loadProfile(root, product_id);
     if (!profile) {
@@ -610,7 +609,8 @@ businessTool(server,
       };
     }
 
-    const run = createExplorationRun(root, product_id, rounds);
+    if (context.plan) plannedQueries(root, product_id, context.plan)
+    const run = createExplorationRun(root, product_id, rounds, context.plan);
     return {
       content: [
         {
@@ -637,6 +637,9 @@ businessTool(server,
   {
     product_id: z.string(),
     run_id: z.string(),
+    query_progress: z.object({
+      query_id: z.string(), state: z.enum(['complete','partial']), reason: z.string().max(300).optional()
+    }).optional().describe("每条词处理结束时提交。仍有候选未核实用 partial 并说明原因。中途报错不提前收尾。"),
     queries_executed: z.number().int().nonnegative().optional(),
     leads_found: z.number().int().nonnegative().optional(),
     search_calls: z.number().int().nonnegative().optional(),

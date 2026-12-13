@@ -128,6 +128,8 @@ import type {
 import { AgentRunController, capDraftOutreachLeadIds } from './opencode/agent-runner'
 import { listProductSummaries, loadProfile } from './profile/profile-reader'
 import { createEmptyDraftProfile, saveProductProfile, softDeleteProductProfile } from './profile/profile-writer'
+import { keywordHistory } from '../../workspace/mcp-servers/lead-store/src/keyword-versions'
+import { reviewRun } from './exploration/query-review'
 import { loadExpansion, saveExpansion } from './keywords/keywords-reader'
 import { listExploreTasks } from './exploration/explore-tasks'
 import { listExploreR2Sites, setExploreR2SiteEnabled } from './exploration/r2-sites'
@@ -351,7 +353,7 @@ const mailbox = new MailboxService(getWorkspaceRoot, {
       closeViewedSession()
     }
     translations.stop('邮箱已关闭或发生切换')
-  })
+  }, translations)
 
 const siteRuntime = new SiteRuntime(resolveConfiguredNode, getWorkspaceRoot, snapshot => {
   if (snapshot.preview.state !== 'running') clearVerifiedPreviewTargets()
@@ -1905,9 +1907,13 @@ function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle(IPC.KEYWORDS_GET, (_event, productId: string) => {
+  ipcMain.handle(IPC.KEYWORDS_HISTORY, (_event, productId: string, before?: string) =>
+    keywordHistory(getWorkspaceRoot(), productId, before))
+  ipcMain.handle(IPC.QUERY_REVIEW, (_event, productId: string, runId: string) =>
+    reviewRun(getWorkspaceRoot(), productId, runId))
+  ipcMain.handle(IPC.KEYWORDS_GET, (_event, productId: string, version?: string) => {
     try {
-      return loadExpansion(productId)
+      return loadExpansion(productId, getWorkspaceRoot(), version)
     } catch {
       return null
     }

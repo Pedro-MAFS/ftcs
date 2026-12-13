@@ -10,6 +10,7 @@ import {
   COPY_SESSION_CHAR_LIMIT,
   SKILL_LABELS,
   buildCopySessionText,
+  copySessionProductId,
   clipSavedLine,
   copySaveFailToast,
   copySavedToast,
@@ -74,6 +75,17 @@ function build(partial: Partial<CopySessionSource> = {}, appVersion = '0.6.1') {
   const snap = source(partial)
   return buildCopySessionText({ ...snap, appVersion })
 }
+
+it('copies the session task product even when a different product is selected', () => {
+  const items = [item({ id: 'sys-session', kind: 'system', body: '已创建 OpenCode session\nses_current' })]
+  const task = { session_id: 'ses_current', scope: { product_id: 'prod_20261213_006' } }
+  const selected = 'prod_20261201_001'
+  const productId = copySessionProductId(task, items, selected)
+  assert.match(build({ items, productId }).text, /产品标识：prod_20261213_006/)
+  assert.equal(copySessionProductId({ ...task, scope: {} }, items, selected), '')
+  assert.equal(copySessionProductId({ ...task, session_id: 'other' }, items, selected), '')
+  assert.equal(copySessionProductId(null, items, selected), selected)
+})
 
 /** 拼出脱敏后长度恰好为 length 的快照。版本与点击时间固定，方便和控制器对照。 */
 function sourceOfLength(length: number, bodySuffix = ''): CopySessionSource {

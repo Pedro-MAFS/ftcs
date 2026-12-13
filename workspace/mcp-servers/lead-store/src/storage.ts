@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dedupeWebsites, mergeSourceInputs, websiteKey, type SourcesManifest } from "./profile-sources.js";
+import { dirname, join } from "node:path";
 import type { ProductProfile, ProductProfileInput } from "./profile-types.js";
-import { ProductProfileSchema } from "./profile-types.js";
+import { ProductProfileSchema, SourceInputWriteSchema } from "./profile-types.js";
 import {
   buildFollowUpQuestions,
   computeReadiness,
@@ -13,17 +14,10 @@ import {
   findProjectRoot,
   getConfigPath,
   getInputsDir,
-  getKeywordsPath,
   getProductsDir,
   getProfilePath,
 } from "./paths.js";
-import {
-  KeywordExpansionWriteSchema,
-  SearchQueryWriteSchema,
-  type KeywordExpansion,
-  type KeywordExpansionInput,
-} from "./keyword-types.js";
-import { KeywordExpansionSchema } from "./keyword-types.js";
+export { loadKeywords, saveKeywords } from './keyword-versions.js'
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -47,6 +41,22 @@ export function loadProfile(root: string, productId: string): ProductProfile | n
   return ProductProfileSchema.parse(raw);
 }
 
+/** The original selections, not a directory scan, determine which inputs can be cited. */
+export function profileForReader(root: string, productId: string): ProductProfile | null {
+  const profile = loadProfile(root, productId);
+  if (!profile) return null;
+  const manifestPath = join(getInputsDir(root, productId), "_sources.json");
+  if (!existsSync(manifestPath)) return profile;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const source_inputs = mergeSourceInputs(profile.source_inputs, { ...manifest, product_id: productId });
+    return ProductProfileSchema.parse({ ...profile, source_inputs });
+  } catch {
+    // A corrupt manifest must not prevent the user from opening their profile.
+    return { ...profile, source_inputs: profile.source_inputs.filter(s => s.type !== "file") };
+  }
+}
+
 function loadProfileForList(root: string, productId: string): ProductProfile | null {
   try {
     const profile = loadProfile(root, productId);
@@ -55,6 +65,72 @@ function loadProfileForList(root: string, productId: string): ProductProfile | n
   } catch {
     return null;
   }
+}
+
+export function evaluateProfile(root: string, input: ProductProfileInput) {
+  const readiness = computeReadiness({
+    company: input.company ?? {},
+    products: input.products ?? [],
+    buyer_personas: input.buyer_personas ?? [],
+    target_markets: input.target_markets ?? {},
+    competitors: input.competitors ?? [],
+  });
+  return { readiness, status: resolveStatus(readiness, readThreshold(root)) };
+}
+
+function validTime(value: string | undefined, upperBound: string) {
+  return value && Date.parse(value) <= Date.parse(upperBound) ? value : undefined;
+}
+
+function fileImportTimes(root: string, productId: string, now: string) {
+  const times = new Map<string, string>();
+  const manifestPath = join(getInputsDir(root, productId), "_sources.json");
+  if (!existsSync(manifestPath)) return times;
+  try {
+    const manifest: SourcesManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const imported = validTime(manifest.created_at, now);
+    if (imported && Array.isArray(manifest.files)) {
+      for (const file of manifest.files) {
+        if (typeof file === "string") times.set(file.replaceAll("\\", "/"), imported);
+      }
+    }
+  } catch {
+    // Older workspaces may lack a readable import manifest. Use save time.
+  }
+  return times;
+}
+
+function sourceKey(source: ProductProfile["source_inputs"][number]) {
+  if (source.type === "website") return "website:" + websiteKey(source.url);
+  if (source.type === "file") return "file:" + source.path?.replaceAll("\\", "/");
+  return source.type + ":" + (source.path ?? source.url ?? source.note);
+}
+
+function stampSources(
+  root: string,
+  productId: string,
+  input: ProductProfileInput,
+  existing: ProductProfile | null,
+  now: string
+): ProductProfile["source_inputs"] {
+  const previous = dedupeWebsites(existing?.source_inputs ?? []);
+  if (!input.source_inputs) return previous;
+  const bySource = new Map(previous.map(s => [sourceKey(s), s]));
+  const imports = input.source_inputs.some(s => s.type === "file") ? fileImportTimes(root, productId, now) : undefined;
+  // A source cannot have been recorded after the profile containing it.
+  const lastSave = validTime(existing?.updated_at, now) ?? now;
+  return dedupeWebsites(input.source_inputs).map(raw => {
+    const source = SourceInputWriteSchema.parse(raw);
+    const old = bySource.get(sourceKey(source));
+    if (source.type === "website") {
+      return { ...source, crawled_at: validTime(old?.crawled_at, lastSave) ?? now };
+    }
+    if (source.type === "file") {
+      const imported = imports?.get(source.path?.replaceAll("\\", "/") ?? "");
+      return { ...source, uploaded_at: validTime(old?.uploaded_at, lastSave) ?? imported ?? now };
+    }
+    return { ...source, created_at: validTime(old?.created_at, lastSave) ?? now };
+  });
 }
 
 export function saveProfile(
@@ -68,7 +144,6 @@ export function saveProfile(
 } {
   const resolvedId = productId ?? input.id ?? generateProductId(root);
   const existing = loadProfile(root, resolvedId);
-  const threshold = readThreshold(root);
   const timestamp = nowIso();
 
   const merged = {
@@ -87,15 +162,14 @@ export function saveProfile(
       ...input.target_markets,
     },
     competitors: input.competitors ?? existing?.competitors ?? [],
-    source_inputs: input.source_inputs ?? existing?.source_inputs ?? [],
+    source_inputs: stampSources(root, resolvedId, input, existing, timestamp),
   };
 
-  const readiness = computeReadiness(merged);
-  const status = input.status ?? resolveStatus(readiness, threshold);
+  const { readiness, status } = evaluateProfile(root, merged);
 
   const profile: ProductProfile = ProductProfileSchema.parse({
     ...merged,
-    status,
+    status: existing?.status === "archived" || existing?.status === "deleted" ? existing.status : status,
     readiness,
   });
 
@@ -137,52 +211,6 @@ export function ensureInputsDir(root: string, productId: string): string {
   const inputsDir = getInputsDir(root, productId);
   mkdirSync(inputsDir, { recursive: true });
   return inputsDir;
-}
-
-export function loadKeywords(root: string, productId: string): KeywordExpansion | null {
-  const keywordsPath = getKeywordsPath(root, productId);
-  if (!existsSync(keywordsPath)) {
-    return null;
-  }
-  const raw = JSON.parse(readFileSync(keywordsPath, "utf8"));
-  return KeywordExpansionSchema.parse(raw);
-}
-
-export function saveKeywords(
-  root: string,
-  productId: string,
-  input: KeywordExpansionInput
-): KeywordExpansion {
-  const timestamp = input.generated_at ?? nowIso();
-  const search_queries = input.search_queries.map((query, index) =>
-    SearchQueryWriteSchema.parse({
-      ...query,
-      id: query.id || `q_${String(index + 1).padStart(3, "0")}`,
-    }),
-  );
-
-  const expansion: KeywordExpansion = KeywordExpansionWriteSchema.parse({
-    product_id: productId,
-    generated_at: timestamp,
-    dimensions: input.dimensions,
-    search_queries,
-    stats: input.stats ?? {
-      total_queries: search_queries.length,
-      by_round: search_queries.reduce<Record<string, number>>((acc, query) => {
-        acc[query.round] = (acc[query.round] ?? 0) + 1;
-        return acc;
-      }, {}),
-      by_dimension: search_queries.reduce<Record<string, number>>((acc, query) => {
-        acc[query.dimension] = (acc[query.dimension] ?? 0) + 1;
-        return acc;
-      }, {}),
-    },
-  });
-
-  const keywordsPath = getKeywordsPath(root, productId);
-  mkdirSync(dirname(keywordsPath), { recursive: true });
-  writeFileSync(keywordsPath, `${JSON.stringify(expansion, null, 2)}\n`, "utf8");
-  return expansion;
 }
 
 export function getProjectRoot(): string {
