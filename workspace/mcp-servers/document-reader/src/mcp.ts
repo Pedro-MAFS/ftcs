@@ -2,6 +2,7 @@ import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
+import { OfficeTrace } from './office-diagnostics.js'
 import { officeDocument, pdfDocument } from './parse.js'
 import type { Operation, Query } from './query.js'
 import { readDocument, type Grant, type Job } from './reader.js'
@@ -21,20 +22,25 @@ async function desktop(route: string, body: object, signal: AbortSignal) {
 function call(name: Operation) {
   return async ({ _ticket, ...args }: Query & { _ticket?: string }, extra: { signal: AbortSignal }) => {
     const signal = AbortSignal.any([extra.signal, AbortSignal.timeout(75000)])
+    const trace = new OfficeTrace()
     try {
       if (!_ticket) throw new Error('缺少桌面会话授权，请重启 FTCS 后重试。')
       const identity = { name, file_path: args.file_path }
       const grant = await desktop('/document_open', { ...identity, _ticket }, signal)
-      const { result, hasText, image, hasImage } = await readDocument(grant, name, args, signal)
+      const { result, hasText, image, hasImage } = await readDocument(grant, name, args, signal, trace)
+      trace.stage = 'finish'
       await desktop('/document_finish', { ...identity, _ticket: grant.receipt, hasText, hasImage }, signal)
       return { content: [
         { type: 'text' as const, text: JSON.stringify(result) },
         ...(image ? [{ type: 'image' as const, mimeType: 'image/png', data: image }] : []),
       ] }
     } catch (e) {
+      const diagnostic = trace.failure(name, args.file_path, e, signal.aborted)
       const message = signal.aborted ? '读取已取消或超时，请缩小范围或拆分文件。' :
-        e instanceof Error && !('code' in e) ? e.message : '无法读取原件，请检查文件权限或重新选择。'
-      return { isError: true, content: [{ type: 'text' as const, text: message }] }
+        e instanceof Error && !('code' in e) ? e.message : diagnostic?.fallback ?? '无法读取原件，请检查文件权限或重新选择。'
+      if (diagnostic) console.error(diagnostic.line)
+      const text = diagnostic ? message + '\n' + diagnostic.line : message
+      return { isError: true, content: [{ type: 'text' as const, text }] }
     }
   }
 }

@@ -14,7 +14,7 @@ import { TaskContext } from '../../../config/opencode/task-context.mjs'
 import { openTaskBridge } from '../../../../desktop/electron/tasks/bridge.ts'
 import { documentAccess } from '../../../../desktop/electron/opencode/document-access.ts'
 
-async function start(t, vision = true) {
+async function start(t, vision = true, officeCli = process.env.FTCS_OFFICECLI_PATH) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ftcs-doc-'))
   // Reproduce a synced workspace: no access to the package's node_modules.
   const entry = path.join(root, 'dist', 'mcp.js')
@@ -27,7 +27,7 @@ async function start(t, vision = true) {
   const bridge = await openTaskBridge(() => ({
     disconnect() {}, authorize(id) { assert.equal(id.sessionID, 'current') },
     documentGrant(_id, file) {
-      return { ...documentAccess(root, file, undefined, []), officeCli: process.env.FTCS_OFFICECLI_PATH }
+      return { ...documentAccess(root, file, undefined, []), officeCli }
     },
     documentRead() { reads++ },
   }))
@@ -52,7 +52,7 @@ async function start(t, vision = true) {
     if (expectedError) {
       assert.ok(response.isError)
       assert.match(text, expectedError)
-      return
+      return text
     }
     assert.ok(!response.isError, text)
     const value = JSON.parse(text)
@@ -66,7 +66,7 @@ async function start(t, vision = true) {
     }
     return value
   }
-  return { folder, call, client, reads: () => reads }
+  return { root, folder, call, client, reads: () => reads }
 }
 
 async function pdf(file, pages) {
@@ -188,6 +188,37 @@ test('search reaches page 120 beyond 512 KiB and continuations preserve a long p
   assert.equal(next.next_cursor, null)
   assert.equal([...first.entries, ...next.entries].map(b => b.text).join(''), 'abc '.repeat(5000).trim())
   await call('document_read', file, { start: 2, cursor: first.next_cursor }, /cursor/)
+})
+
+test('a missing OfficeCLI executable is distinguished from an unreadable original', async t => {
+  const exe = path.join(os.tmpdir(), 'private-cli-' + randomUUID())
+  const { folder, call, reads } = await start(t, true, exe)
+  const file = path.join(folder, 'private-name.xlsx')
+  fs.writeFileSync(file, 'private-body')
+  const result = await call('document_info', file, {}, /无法访问 OfficeCLI/)
+  assert.match(result, /\n\[FTCS Office\] tool=document_info format=xlsx stage=cli_check code=ENOENT .*syscall=stat/)
+  assert.doesNotMatch(result, /private-|中文 目录/)
+  assert.equal(reads(), 0)
+})
+
+test('OfficeCLI runs without a resident and diagnostics omit process output, filenames and credentials', async t => {
+  // Node acts as the CLI and executes the first argument as a local script.
+  const { root, folder, call, reads } = await start(t, true, process.execPath)
+  const file = path.join(folder, 'private-name.docx')
+  fs.writeFileSync(file, 'private-body')
+  const script = [
+    "console.error('Access is denied', process.argv[2], 'private-key')",
+    "console.log('private-body')",
+    "process.exitCode = process.env.OFFICECLI_NO_AUTO_RESIDENT === '1' ? 37 : 38",
+  ].join('\n')
+  fs.writeFileSync(path.join(root, 'get'), script)
+  const result = await call('document_read', file, {}, /stage=cli_get exit=37 reason=access_denied/)
+  assert.doesNotMatch(result, /private-|ftcs-reader-|中文 目录|Access is denied/)
+  assert.match(result, /platform=\S+ node=\S+ elapsed_ms=\d+$/)
+  fs.writeFileSync(path.join(root, 'get'), "console.log('private-invalid-json')")
+  const invalid = await call('document_info', file, {}, /stage=parse/)
+  assert.doesNotMatch(invalid, /private-/)
+  assert.equal(reads(), 0)
 })
 
 test('OfficeCLI real documents: headings, tables, sheets, sparse prices and slide ranges', {

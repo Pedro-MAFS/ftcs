@@ -33,6 +33,16 @@ OpenCode 插件在调用前向桌面申请一次性凭据。MCP 读取前和返�
 
 原件上限 100 MiB。PDF 通过工作线程解析选定页。OfficeCLI 对系统临时目录中的独立副本执行固定的 `get --depth 3 --json` 或 `view screenshot --render html`，完成后移除副本。单次结构输出上限 48 MiB。按范围筛选发生在取得 Office 结构之后，超限需拆分文件。仅缓存进程内数据，临时附件按会话区分。
 
+## Office 读取排查
+
+读取和截图时，仅给 OfficeCLI 子进程设置 `OFFICECLI_NO_AUTO_RESIDENT=1`，使用 [OfficeCLI 单次执行模式](https://github.com/iOfficeAI/OfficeCLI/blob/v1.0.144/SKILL.md)，避免常驻进程持有一次性副本。
+
+Office 工具失败时，MCP 在工具错误末尾和标准错误流中输出同一行诊断。点击「复制会话」，搜索 `[FTCS Office]`，只分享匹配的行即可。诊断行不包含文件路径、正文、凭据或命令原始输出。完整会话仍可能包含业务资料。
+
+- `stage` 标识失败环节，例如 `original` 读取原件、`cli_check` 检查程序、`temp_create` 创建临时目录、`temp_write` 写入副本、`cli_get` 读取结构、`cli_screenshot` 截图、`parse` 解析结构、`temp_cleanup` 清理副本。
+- `code`、`errno` 和 `syscall` 记录系统错误，`exit` 记录子进程退出码，`reason` 是根据已知错误文本推测的原因。若处理失败后清理也失败，`cleanup` 会单独记录清理错误。
+- `elapsed_ms` 是本次请求的总耗时，包含排队时间。
+
 ## 开发与测试
 
 在本包执行 `npm ci`、`npm run typecheck` 和 `npm test`。测试需要可监听本地回环端口的 Node 24。设置 `FTCS_OFFICECLI_PATH` 为 OfficeCLI 1.0.144 可执行文件的完整路径，即可额外运行自动生成 Word、Excel、PowerPoint 样本的联测。再设置 `FTCS_TEST_OFFICE_RENDER=1` 验证截图。

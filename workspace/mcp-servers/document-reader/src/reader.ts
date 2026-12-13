@@ -3,6 +3,7 @@ import { open, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { officeJob, officeScreenshot } from './office.js'
+import type { OfficeTrace } from './office-diagnostics.js'
 import { withReadSlot } from './read-queue.js'
 import type { RenderJob, Rendered } from './render.js'
 import type { Document } from './parse.js'
@@ -81,24 +82,30 @@ async function original(grant: Grant, signal: AbortSignal) {
   }
 }
 
-export async function readDocument(grant: Grant, name: Operation, args: Query, signal: AbortSignal) {
+export async function readDocument(grant: Grant, name: Operation, args: Query, signal: AbortSignal, trace: OfficeTrace) {
+  trace.stage = 'queue'
   return withReadSlot(signal, async () => {
+    trace.stage = 'validate'
     const format = path.extname(grant.file).slice(1).toLowerCase()
     if (format === 'doc' || format === 'xls' || format === 'ppt')
       throw new Error(`不支持旧版 .${format} 文件，请先另存为 .${format}x 后重新选择。`)
     if (format !== 'pdf' && format !== 'docx' && format !== 'xlsx' && format !== 'pptx')
       throw new Error('请指定 PDF、DOCX、XLSX 或 PPTX 原件。')
     const pdf = format === 'pdf'
+    trace.stage = 'cli_check'
     if (!pdf && !grant.officeCli) throw new Error('未安装 OfficeCLI，请在 FTCS 环境设置中安装后重试。')
+    trace.stage = 'original'
     const bytes = await original(grant, signal)
     const vision = process.env.FTCS_DOCUMENT_VISION === '1'
     if (name === 'document_render') {
+      trace.stage = 'validate'
       const { page, crop, sheet, range, mode = 'image' } = args
       if (crop && (crop.x + crop.width > 100 || crop.y + crop.height > 100))
         throw new Error('crop 区域超出页面范围。')
       if (format !== 'xlsx' && (sheet || range)) throw new Error('仅 Excel 支持 sheet 和 range。')
       const image = vision && mode !== 'ocr'
-      const source = pdf ? bytes : await officeScreenshot(format, bytes, grant.officeCli!, args, signal)
+      const source = pdf ? bytes : await officeScreenshot(format, bytes, grant.officeCli!, args, signal, trace)
+      trace.stage = 'render'
       const { png, ...rendered } = await parse({
         format: 'render', source: pdf ? 'pdf' : 'png', bytes: source, options: args, image, ocr: !vision || mode !== 'image',
       }, signal)
@@ -123,17 +130,20 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
     }
     const digest = createHash('sha256').update(bytes).digest('hex')
     const info = name === 'document_info'
+    trace.stage = 'cli_check'
     const parser = pdf ? 'docutext-1.2.1' : [grant.officeCli, (await stat(grant.officeCli!)).mtimeMs]
     const key = JSON.stringify([grant.temporary ? grant.session : '', digest, format, parser, pdf && [args.start, args.end, info]])
     let doc = cache.get(key)?.doc
     if (!doc) {
       const job: ParseJob = pdf
         ? { format, bytes, start: args.start, end: args.end, info }
-        : await officeJob(format, bytes, grant.officeCli!, signal)
+        : await officeJob(format, bytes, grant.officeCli!, signal, trace)
+      trace.stage = 'parse'
       doc = await parse(job, signal)
       signal.throwIfAborted()
       if (!doc.blocks.some(b => b.issue === '本页解析失败')) remember(key, doc)
     }
+    trace.stage = 'query'
     const response = queryDocument(doc, name, args, key)
     const unit = format === 'xlsx' ? 'range' : format === 'pptx' ? 'slide' : 'page'
     return {
