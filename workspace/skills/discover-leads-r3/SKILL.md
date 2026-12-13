@@ -172,20 +172,18 @@ Places `MISSING_PLACES_API_KEY` / 401 / 403 → **停止整任务**，提示设�
 ### Step 0：准备
 
 1. `lead-store.product_get` — 画像 ready
-2. `lead-store.keywords_get` — 读 `search_queries`
+2. `lead-store.keywords_get` — 读取计划词。返回 `next_offset` 时用其值作为 `offset` 继续，直到为空。
 3. `search-api.search_usage` — 自定义通道查日配额；官方通道以余额为准
-4. 筛合格 R3 词（Step 1）。若为 0：**不要** `exploration_start`，提示先 `expand-keywords`
+4. 若计划词数为 0：**不要** `exploration_start`，提示先 `expand-keywords`
 5. `lead-store.exploration_start({ product_id, rounds: ["R3"] })` — 记住 `run_id`
 
 计数：`search_calls`（Tavily 补官网）、`crawl_pages`（官网打开）、`leads_found`；汇报可加 `places_search_calls`、`places_details_calls`。
 
-### Step 1：筛选 R3 词
+### Step 1：查看本次计划
 
-- `round === "R3"`
-- 无 `site_id`
-- `query` 不含 `\b(site|intitle|inurl|filetype)\s*:`
+桌面已按渠道、站点可用性、优先级和任务上限排好顺序。按 `search_queries` 顺序执行，向用户说明本次计划总数 `total`。结合 `market`、`buyer_type` 和 `intent` 理解搜索方向，最终以企业公开业务证据判断是否符合画像。
 
-按 `priority`：high → medium → low，取前 `max_queries` 条。向用户说明本次词数。
+主搜用原句、原语言和 `query_id: search_query.id`。为某家企业补搜或查询详情时沿用该编号并标记 `purpose: "supplement"`。每个词处理结束后提交 `query_progress`，有候选因出错或中断未核实时用 `partial` 并简述原因，正常完成用 `complete`。中途记录单个错误不提前结束整条词。
 
 ### Step 2：逐词 — Places 发现（不写 Lead）
 
@@ -193,6 +191,7 @@ Places `MISSING_PLACES_API_KEY` / 401 / 403 → **停止整任务**，提示设�
 
 ```
 places-api.places_text_search({
+  query_id: search_query.id, purpose: "primary",
   textQuery: search_query.query,
   languageCode: search_query.language,
   regionCode: <§regionCode 推断，可选>,
@@ -216,6 +215,7 @@ places-api.places_text_search({
 
 ```
 places-api.place_details({
+  query_id: search_query.id, purpose: "supplement",
   placeId: candidate.placeId,
   languageCode: search_query.language
 })
@@ -234,6 +234,7 @@ places-api.place_details({
 
 ```
 search-api.search_web({
+  query_id: search_query.id, purpose: "supplement",
   query: "{displayName} official website {country_or_region?} {product_or_category?}",
   language: search_query.language,
   num_results: <任务指令 search_num_results>
@@ -297,6 +298,7 @@ lead-store.lead_append_raw({
 
 ```
 lead-store.lead_set_company_intelligence({
+  query_id: search_query.id,
   product_id,
   lead_id: "<已有原始线索 id>",
   businessModel: "...",
@@ -322,6 +324,7 @@ lead-store.lead_set_company_intelligence({
 
 ```
 lead-store.exploration_update({
+  query_progress: { query_id: search_query.id, state: "complete" },
   product_id,
   run_id,
   queries_executed: <累计>,

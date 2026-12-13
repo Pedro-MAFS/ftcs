@@ -81,13 +81,18 @@ npm test
 
 ### 关键词保存
 
-`keywords_save` 在 `expand-keywords` 任务中替换指定产品的完整词表。产品画像须已就绪，并且至少有一个产品。
+`keywords_save` 在 `expand-keywords` 任务中合并手工词并生成新版本。产品画像须已就绪，并且至少有一个产品。
 
-- 外层传 `product_id` 和 `expansion`。后者只需 `dimensions` 和非空的 `search_queries`。
+- 外层传 `product_id` 和 `expansion`。后者包含 `dimensions` 和本次新生成的 `search_queries`，合并后必须非空。可选 `manual_review` 为需要暂停的手工词数组，每项包含 `query_id` 和 `reason`。
 - `dimensions` 包含 `product`、`scenario`、`buyer`、`geo`、`competitor` 五个短语数组，缺少依据时填空数组。
-- 每条查询填写 `query`、`dimension`、`language`、`priority`、`round`。允许 R1、R2、R3。仅 R2 必须填写 `site_id`，保存时按工作区配置和用户偏好校验启用状态。各渠道均使用自然语言，拒绝空白查询、空白语言和 `site:`、`intitle:`、`inurl:`、`filetype:` 运算符。
-- 工具按本次提交顺序从 `q_001` 开始编号，生成 `generated_at` 和 `stats`。成功回执包含 `expansion_path`、`stats`、`dimensions_covered`、按语言标记计数的 `by_language` 和按社媒站点计数的 `r2_by_site`。后两项仅随回执返回，未出现的键按 0 计。语言计数来自实际保存的查询标记，不能据此推断市场覆盖。校验失败时原文件保持不变。
-- `keywords_get` 仍能读取历史 R4 和没有 `site_id` 的旧 R2 记录。
+- 每条查询填写 `query`、`dimension`、`language`、`priority`、`round`、`buyer_type`、`intent`，市场明确时填 `market`。允许 R1、R2、R3。仅 R2 必须填写 `site_id`，保存时按工作区配置和用户偏好校验启用状态。各渠道均使用自然语言，拒绝空白查询、空白语言和 `site:`、`intitle:`、`inurl:`、`filetype:` 运算符。
+- 工具先保留有效手工词，再合并生成词，从 `q_001` 开始编号，生成 `generated_at` 和 `stats`。成功回执包含 `expansion_path`、`stats`、`dimensions_covered`、按语言标记计数的 `by_language` 和按社媒站点计数的 `r2_by_site`。后两项仅随回执返回，未出现的键按 0 计。语言计数来自实际保存的查询标记，不能据此推断市场覆盖。校验失败时原文件保持不变。
+- `keywords_get` 默认读取当前词表，支持旧 R4 和无站点 R2。扩展中传 `view="manual"` 可看基准版本手工词。探索中按任务固定版本和计划返回搜索词。分页结果用 `next_offset` 作为下一次 `offset`。
+- `expansion.json` 为当前版本，`history/{version_id}.json` 为不可变快照。回执含 `version_id`、`retained_manual` 和 `pending_review`。手工编辑和智能体保存执行同一套版本检查。
+
+### 逐词探索记录
+
+`exploration_start` 自动绑定本轮计划和词表版本。`lead_append_raw` 在 `lead` 内传 `run_id`、`query_id`，`lead_set_company_intelligence` 在外层附 `query_id`。每词处理完成时在 `exploration_update` 中传 `query_progress: {query_id, state, reason?}`，`state` 可选 `complete` 和 `partial`。主搜、辅助调用和公司命中由桌面按真实工具回执记录到 `data/exploration/{product_id}/query-events/{run_id}.jsonl`。
 
 ### 画像保存
 

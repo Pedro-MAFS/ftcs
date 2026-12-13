@@ -166,44 +166,8 @@ export interface KeywordsExpandResult {
   productId?: string
 }
 
-export interface KeywordsSaveInput {
-  productId: string
-  search_queries: Array<{
-    id?: string
-    query: string
-    dimension: string
-    language?: string
-    priority?: string
-    round?: string
-    site_id?: string
-  }>
-}
-
-export interface KeywordExpansionDto {
-  product_id: string
-  generated_at: string
-  dimensions: {
-    product: string[]
-    scenario: string[]
-    buyer: string[]
-    geo: string[]
-    competitor: string[]
-  }
-  search_queries: Array<{
-    id: string
-    query: string
-    dimension: string
-    language: string
-    priority: string
-    round: string
-    site_id?: string
-  }>
-  stats: {
-    total_queries: number
-    by_round: Record<string, number>
-    by_dimension?: Record<string, number>
-  }
-}
+import type { KeywordsSaveInput, KeywordExpansionDto, RunReview, VersionPage } from '../../shared/keyword-review'
+export type { KeywordsSaveInput, KeywordExpansionDto, RunReview, VersionPage }
 
 export interface KeywordsSaveResult {
   ok: boolean
@@ -1205,7 +1169,9 @@ declare global {
       deleteProfile: (productId: string) => Promise<ProfileSaveResult>
       createDraftProfile: () => Promise<ProfileSaveResult>
       expandKeywords: (productId: string) => Promise<KeywordsExpandResult>
-      getKeywords: (productId: string) => Promise<KeywordExpansionDto | null>
+      getKeywords: (productId: string, version?: string) => Promise<KeywordExpansionDto | null>
+      keywordHistory: (productId: string, before?: string) => Promise<VersionPage>
+      queryReview: (productId: string, runId: string) => Promise<RunReview>
       saveKeywords: (input: KeywordsSaveInput) => Promise<KeywordsSaveResult>
       getExploreR2Sites: () => Promise<{
         ok: boolean

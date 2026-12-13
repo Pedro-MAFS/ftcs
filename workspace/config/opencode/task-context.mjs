@@ -84,7 +84,7 @@ export const TaskContext = async () => ({
     }
     if (
       tool !== 'lead-store_mail_translation_save' && tool !== saveSuggestions &&
-      !documents.has(tool) && !metered.has(tool) &&
+      tool !== 'lead-store_keywords_get' && !documents.has(tool) && !metered.has(tool) &&
       !siteTools.has(tool) &&
       !lifecycle.has(tool) &&
       !(tool.startsWith('lead-store_') && writes.has(tool.slice(11)))
@@ -103,12 +103,13 @@ export const TaskContext = async () => ({
         sessionID,
         callID,
         tool,
-        args: documents.has(tool) ? { file_path: args.file_path } : { task_id: args.task_id, product_id, lead_id, recipient_key, run_id, rounds, round, ...(siteTools.has(tool) ? { domain_name: args.domain_name, domain_kind: args.domain_kind } : {}) },
+        args: documents.has(tool) ? { file_path: args.file_path } : { task_id: args.task_id, query_id: args.lead?.query_id ?? args.query_progress?.query_id ?? args.query_id, product_id, lead_id, recipient_key, run_id, rounds, round, ...(siteTools.has(tool) ? { domain_name: args.domain_name, domain_kind: args.domain_kind } : {}) },
       }),
     })
     const result = await response.json()
     if (!response.ok) throw new Error(result.message || '桌面任务校验失败')
-    if (!metered.has(tool)) args._ticket = result.ticket
+    if (result.ticket) args._ticket = result.ticket
+    else delete args._ticket
   },
   'tool.execute.after': async ({ sessionID, callID, tool, args }, output) => {
     const viewed = suggestionReads.get(args)

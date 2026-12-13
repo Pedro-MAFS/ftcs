@@ -79,23 +79,18 @@ outputs:
 ### Step 0：准备
 
 1. `lead-store.product_get` — 确认画像 ready
-2. `lead-store.keywords_get` — 读取 `search_queries`
+2. `lead-store.keywords_get` — 读取计划词。返回 `next_offset` 时用其值作为 `offset` 继续，直到为空。
 3. `search-api.search_usage` — 自定义通道确认日配额；官方通道以余额为准
-4. 筛出合格 R2 词（见 Step 1）。若数量为 0：**不要** `exploration_start`，提示先运行 `expand-keywords` 并确认设置页启用了社媒站点
+4. 若计划词数为 0：**不要** `exploration_start`，提示先运行 `expand-keywords` 并确认设置页启用了社媒站点
 5. `lead-store.exploration_start({ product_id, rounds: ["R2"] })` — 记住 `run_id`
 
 维护计数：`search_calls`、`resolve_searches`（二次搜）、`crawl_pages`（仅官网打开）、`leads_found`、本词二次搜次数、本词官网打开次数。
 
-### Step 1：筛选 R2 词
+### Step 1：查看本次计划
 
-从 `search_queries` 筛选：
+桌面已按渠道、站点可用性、优先级和任务上限排好顺序。按 `search_queries` 顺序执行，向用户说明本次计划总数 `total`。结合 `market`、`buyer_type` 和 `intent` 理解搜索方向，最终以企业公开业务证据判断是否符合画像。
 
-- `round === "R2"`
-- 有非空 `site_id`，且本次站点对照表能得到非空 `include_domains`
-
-按 `priority`：`high` → `medium` → `low`。取前 `max_queries` 条。
-
-向用户说明：本次 N 个 R2 词及各 `site_id`；被跳过的旧格式词（无 `site_id`）数量即可。
+主搜用原句、原语言和 `query_id: search_query.id`。为某家企业补搜或查询详情时沿用该编号并标记 `purpose: "supplement"`。每个词处理结束后提交 `query_progress`，有候选因出错或中断未核实时用 `partial` 并简述原因，正常完成用 `complete`。中途记录单个错误不提前结束整条词。
 
 ### Step 2：逐词 — 社媒搜索与解析官网（E-03）
 
@@ -107,6 +102,7 @@ outputs:
 
 ```
 search-api.search_web({
+  query_id: search_query.id, purpose: "primary",
   query: search_query.query,
   language: search_query.language,
   num_results: <任务指令 search_num_results>,
@@ -148,6 +144,7 @@ search-api.search_web({
 
 ```
 search-api.search_web({
+  query_id: search_query.id, purpose: "supplement",
   query: "{company_name} official website {country_or_region?} {product_or_category?}",
   language: search_query.language,
   num_results: <任务指令 search_num_results>
@@ -255,6 +252,7 @@ lead-store.lead_append_raw({
 
 ```
 lead-store.lead_set_company_intelligence({
+  query_id: search_query.id,
   product_id,
   lead_id: "<已有原始线索 id>",
   businessModel: "...",
@@ -281,6 +279,7 @@ lead-store.lead_set_company_intelligence({
 
 ```
 lead-store.exploration_update({
+  query_progress: { query_id: search_query.id, state: "complete" },
   product_id,
   run_id,
   queries_executed: <累计>,

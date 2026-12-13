@@ -21,6 +21,8 @@ import type {
   OpenCodeActionResult,
   ExploreTasksSnapshotDto,
   KeywordExpansionDto,
+  RunReview,
+  VersionPage,
   KeywordsExpandResult,
   KeywordsSaveInput,
   KeywordsSaveResult,
@@ -592,8 +594,12 @@ const api = {
     ipcRenderer.invoke(IPC.PROFILE_CREATE_DRAFT),
   expandKeywords: (productId: string): Promise<KeywordsExpandResult> =>
     ipcRenderer.invoke(IPC.KEYWORDS_EXPAND, productId),
-  getKeywords: (productId: string): Promise<KeywordExpansionDto | null> =>
-    ipcRenderer.invoke(IPC.KEYWORDS_GET, productId),
+  getKeywords: (productId: string, version?: string): Promise<KeywordExpansionDto | null> =>
+    ipcRenderer.invoke(IPC.KEYWORDS_GET, productId, version),
+  keywordHistory: (productId: string, before?: string): Promise<VersionPage> =>
+    ipcRenderer.invoke(IPC.KEYWORDS_HISTORY, productId, before),
+  queryReview: (productId: string, runId: string): Promise<RunReview> =>
+    ipcRenderer.invoke(IPC.QUERY_REVIEW, productId, runId),
   saveKeywords: (input: KeywordsSaveInput): Promise<KeywordsSaveResult> =>
     ipcRenderer.invoke(IPC.KEYWORDS_SAVE, input),
   getExploreR2Sites: (): Promise<{

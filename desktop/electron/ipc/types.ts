@@ -84,6 +84,8 @@ export const IPC = {
   PROFILE_CREATE_DRAFT: 'profile:create-draft',
   KEYWORDS_EXPAND: 'keywords:expand',
   KEYWORDS_GET: 'keywords:get',
+  KEYWORDS_HISTORY: 'keywords:history',
+  QUERY_REVIEW: 'exploration:query-review',
   KEYWORDS_SAVE: 'keywords:save',
   EXPLORATION_LIST_TASKS: 'exploration:list-tasks',
   EXPLORATION_START_R1: 'exploration:start-r1',
@@ -550,44 +552,8 @@ export interface KeywordsExpandResult {
   productId?: string
 }
 
-export interface KeywordsSaveInput {
-  productId: string
-  search_queries: Array<{
-    id?: string
-    query: string
-    dimension: string
-    language?: string
-    priority?: string
-    round?: string
-    site_id?: string
-  }>
-}
-
-export interface KeywordExpansionDto {
-  product_id: string
-  generated_at: string
-  dimensions: {
-    product: string[]
-    scenario: string[]
-    buyer: string[]
-    geo: string[]
-    competitor: string[]
-  }
-  search_queries: Array<{
-    id: string
-    query: string
-    dimension: string
-    language: string
-    priority: string
-    round: string
-    site_id?: string
-  }>
-  stats: {
-    total_queries: number
-    by_round: Record<string, number>
-    by_dimension?: Record<string, number>
-  }
-}
+import type { KeywordsSaveInput, KeywordExpansionDto, RunReview, VersionPage } from '../../shared/keyword-review'
+export type { KeywordsSaveInput, KeywordExpansionDto, RunReview, VersionPage }
 
 export interface KeywordsSaveResult {
   ok: boolean

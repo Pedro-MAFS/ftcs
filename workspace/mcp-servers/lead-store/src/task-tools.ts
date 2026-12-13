@@ -1,3 +1,4 @@
+import type { KeywordContext } from './keyword-versions.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { saveSuggestionsShape } from './daily-suggestions.js'
@@ -31,6 +32,13 @@ async function call(name: string, data: unknown) {
     }
   }
 }
+export async function keywordReadContext(_ticket: string | undefined, product_id: string): Promise<KeywordContext> {
+  if (!_ticket) return {}
+  const reply = await call('keywords_get', { _ticket, product_id })
+  if (reply.isError) throw new Error(reply.content[0].text)
+  return JSON.parse(reply.content[0].text)
+}
+
 export function registerTaskTools(server: McpServer) {
   server.tool('mail_translation_save', 'Submit the complete translation for the current mailbox task using the original block IDs.', {
     task_id: z.string().uuid(),
@@ -121,6 +129,7 @@ export function businessTool<Shape extends z.ZodRawShape>(
   shape: Shape,
   execute: (
     args: z.output<z.ZodObject<Shape>>,
+    context: KeywordContext,
   ) => Promise<import('@modelcontextprotocol/sdk/types.js').CallToolResult>,
 ) {
   const schema = z.object(shape).extend({ _ticket: common._ticket })
@@ -128,10 +137,10 @@ export function businessTool<Shape extends z.ZodRawShape>(
     const { _ticket, ...args } = input
     const check = await call('execute', { _ticket, name })
     if (check.isError) return check
-    const receipt = JSON.parse(check.content[0].text).receipt
+    const { receipt, keywordContext } = JSON.parse(check.content[0].text)
     let summary: Record<string, unknown> | null = null
     try {
-      const output = await execute(args as z.output<z.ZodObject<Shape>>)
+      const output = await execute(args as z.output<z.ZodObject<Shape>>, keywordContext ?? {})
       const first = output.content[0]
       if (!output.isError && first?.type === 'text') {
         const saved = JSON.parse(first.text)
@@ -140,7 +149,15 @@ export function businessTool<Shape extends z.ZodRawShape>(
             saved.plans?.flatMap((plan: { lead_id: string; slots: { recipient_key: string }[] }) =>
               plan.slots.map((slot) => [plan.lead_id, slot.recipient_key]),
             ) ?? (saved.slot ? [[saved.lead_id, saved.slot.recipient_key]] : undefined)
+          const params = args as Record<string, any>
           summary = {
+            query_id: params.lead?.query_id ?? params.query_id,
+            query_progress: params.query_progress,
+            matched_lead_id: saved.matched_lead_id,
+            skipped: saved.skipped,
+            domain: saved.domain,
+            first_discovery: saved.first_discovery,
+            dedupe_key: saved.dedupe_key,
             run_id: saved.run_id,
             lead_id: saved.lead_id,
             recipient_key: saved.recipient_key,

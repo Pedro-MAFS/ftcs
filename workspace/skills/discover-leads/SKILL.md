@@ -57,20 +57,16 @@ Phase 1 默认执行 **R1 广撒网**。
 ### Step 0：准备
 
 1. `lead-store.product_get` — 确认画像 ready
-2. `lead-store.keywords_get` — 读取 `search_queries`
+2. `lead-store.keywords_get` — 读取计划词。返回 `next_offset` 时用其值作为 `offset` 继续，直到为空。
 3. `search-api.search_usage` — 确认当日配额未用尽
 4. `lead-store.exploration_start` — 创建探索运行记录
    - 记录返回的 `run_id`
 
-### Step 1：筛选搜索词
+### Step 1：查看本次计划
 
-从 `search_queries` 中筛选：
+桌面已按渠道、站点可用性、优先级和任务上限排好顺序。按 `search_queries` 顺序执行，向用户说明本次计划总数 `total`。结合 `market`、`buyer_type` 和 `intent` 理解搜索方向，最终以企业公开业务证据判断是否符合画像。
 
-- `round` 属于本次 `rounds`（默认 R1）
-- 按 `priority` 排序：`high` → `medium` → `low`
-- 取前 `max_queries` 条
-
-向用户简要说明：本次将执行 N 个搜索词。
+主搜用原句、原语言和 `query_id: search_query.id`。为某家企业补搜或查询详情时沿用该编号并标记 `purpose: "supplement"`。每个词处理结束后提交 `query_progress`，有候选因出错或中断未核实时用 `partial` 并简述原因，正常完成用 `complete`。中途记录单个错误不提前结束整条词。
 
 ### Step 2：逐词探索（核心循环）
 
@@ -82,6 +78,7 @@ Phase 1 默认执行 **R1 广撒网**。
 
 ```
 search-api.search_web({
+  query_id: search_query.id, purpose: "primary",
   query: search_query.query,
   language: search_query.language,
   num_results: <任务指令 search_num_results>
@@ -172,6 +169,7 @@ lead-store.lead_append_raw({
 
 ```
 lead-store.lead_set_company_intelligence({
+  query_id: search_query.id,
   product_id,
   lead_id,   // 已有原始线索的那条
   businessModel: "...",
@@ -196,6 +194,7 @@ lead-store.lead_set_company_intelligence({
 
 ```
 lead-store.exploration_update({
+  query_progress: { query_id: search_query.id, state: "complete" },
   product_id,
   run_id,
   queries_executed: <累计>,

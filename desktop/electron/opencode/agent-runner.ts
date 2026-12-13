@@ -20,6 +20,8 @@ import {
   type ProductProfileDetail,
 } from '../profile/profile-reader'
 import { patchProfileSourceInputs } from '../profile/profile-writer'
+import { createPlan, pinKeywords, prepareExpansion, type KeywordContext } from '../../../workspace/mcp-servers/lead-store/src/keyword-versions'
+import { QueryJournal, type WriteSummary } from '../exploration/query-journal'
 import { loadExpansion, type KeywordExpansion } from '../keywords/keywords-reader'
 import { documentAccess, isDocument } from './document-access'
 import { resolveConfiguredOfficeCli } from '../runtime/officecli-paths'
@@ -440,12 +442,12 @@ function buildDiscoverLeadsR3Prompt(
     formatDiscoverPlacesLimits(placesResultLimit, intensity),
     '',
     '执行要求：',
-    '1. lead-store.product_get 确认画像 ready；lead-store.keywords_get 读取 search_queries。',
+    '1. lead-store.product_get 确认画像 ready；lead-store.keywords_get 已按本次计划排序并限量，依次处理 search_queries，有 next_offset 时用 offset 继续。',
     '2. search-api.search_usage 确认当日配额未用尽（官方通道以余额为准）。',
     '3. lead-store.exploration_start({ product_id, rounds: ["R3"] })，记住 run_id。',
-    '4. 只跑 round=R3 且无 site_id 的词，按 priority 取前 max_queries 条。',
+    '4. 按计划原句和语言主搜，携带 query_id。补搜和详情带原 query_id 及 purpose=supplement。每词收尾提交 query_progress。',
     '5. 对每个词：places_text_search 的 pageSize 用下述 places_result_limit，一次调用即可；过滤后 place_details 不超过 floor(本次实际返回×0.75)。无官网则 Tavily search_web 补搜；内置浏览器打开公司官网，判断是不是目标客户，并在本站了解公司公开信息。当前页不够就继续看同一域名里的关于、产品或联系页。公司名、官网、邮箱和电话以打开过的页面为准，不要把 Places 的店名和地址写入线索。判为目标客户后直接调用保存工具，校验在工具内。lead_append_raw 使用 round=R3，run_id 必填，snippet 为「发现：Places 候选，经官网核实」，并带 companyIntelligence。收到「线索已存在」继续下一家。只在原始线索里的同域仍可直接 lead_set_company_intelligence。禁止打开 Google 地图，禁止自己翻页。',
-    '6. 每完成一词 exploration_update；全部结束后 exploration_finish（completed 或 failed）。全程未通过官网判断也允许 completed 且 0 条线索。',
+    '6. 每完成一词 exploration_update（包含 query_progress）；全部结束后 exploration_finish（completed 或 failed）。全程未通过官网判断也允许 completed 且 0 条线索。',
     '7. 用简短中文汇报：run_id、R3 词数、Places Search/Details 次数、Tavily 补搜/官网打开次数、线索数、跳过原因、3～5 条样例或「无新线索」、下一步 score-and-dedupe。',
     '',
     DISCOVER_COMPANY_INTELLIGENCE_RULES,
@@ -474,11 +476,11 @@ function buildDiscoverLeadsR2Prompt(
     includeHint,
     '',
     '执行要求：',
-    '1. lead-store.product_get 确认画像 ready；lead-store.keywords_get 读取 search_queries。',
+    '1. lead-store.product_get 确认画像 ready；lead-store.keywords_get 已按本次计划排序并限量，依次处理 search_queries，有 next_offset 时用 offset 继续。',
     '2. 筛选 round=R2 且 site_id 在本次对照表内的词。',
     '3. search-api.search_usage 确认当日配额未用尽（官方通道以余额为准）。',
     '4. lead-store.exploration_start({ product_id, rounds: ["R2"] })，记住 run_id。',
-    '5. 从筛选结果中按 priority 取前 max_queries 条。',
+    '5. 按计划原句和语言主搜，携带 query_id。补搜和详情带原 query_id 及 purpose=supplement。每词收尾提交 query_progress。',
     '6. 对每个词：search_web 必须带该 site_id 对应的 include_domains；不要打开社媒 URL。抽出公司并解析官网后，内置浏览器只打开官网，按全网搜索的口径判断是不是目标客户，并在本站了解公司公开信息。当前页不够就继续看同一域名里的关于、产品或联系页。判为目标客户后直接调用保存工具，校验在工具内。lead_append_raw 使用 round=R2，run_id 必填，snippet 以「发现：」+ 社媒 URL 开头，并带 companyIntelligence。收到「线索已存在」继续下一家。只在原始线索里的同域仍可直接 lead_set_company_intelligence。',
     '7. 每完成一词 exploration_update；全部结束后 exploration_finish（completed 或 failed）。全程未通过官网判断也允许 completed 且 0 条线索。',
     '8. 用简短中文汇报：run_id、R2 词数、社媒/二次搜索/官网打开次数、线索数、跳过原因、3～5 条样例或「无新线索」、下一步 score-and-dedupe。',
@@ -510,10 +512,10 @@ function buildDiscoverLeadsPrompt(
     formatDiscoverSearchLimits(options.searchNumResults, options.intensity),
     '',
     '执行要求：',
-    '1. lead-store.product_get 确认画像 ready；lead-store.keywords_get 读取 search_queries。',
+    '1. lead-store.product_get 确认画像 ready；lead-store.keywords_get 已按本次计划排序并限量，依次处理 search_queries，有 next_offset 时用 offset 继续。',
     '2. search-api.search_usage 确认当日配额未用尽。',
     '3. lead-store.exploration_start 创建运行记录，记住 run_id。',
-    '4. 从 search_queries 筛选指定 rounds，按 priority（high→medium→low）排序，取前 max_queries 条。',
+    '4. 按计划原句和语言主搜，携带 query_id。补搜和详情带原 query_id 及 purpose=supplement。每词收尾提交 query_progress。',
     '5. 对每个搜索词：search-api.search_web → 用内置浏览器打开候选页，判断是否目标客户，并在同站了解公司公开信息。当前页不够就继续看同一域名里的关于、产品或联系页。判为目标客户后直接调用保存工具，校验在工具内。lead_append_raw 的 lead 内必须带本次 run_id 和 companyIntelligence。收到「线索已存在」继续下一家。只在原始线索里的同域仍可直接 lead_set_company_intelligence。',
     '6. 每完成一词 exploration_update；全部结束后 exploration_finish（completed 或 failed）。',
     '7. 用简短中文汇报：run_id、执行词数、线索数、API 用量、3～5 条代表性线索、下一步 score-and-dedupe。',
@@ -796,6 +798,20 @@ export class AgentRunController {
   private estimatedLetters = 0
   private expectedSlots = new Set<string>()
   private explorationId = ''
+  private keywords: KeywordContext = {}
+  private plannedWords: KeywordExpansion['search_queries'] = []
+  private journals = new Map<string, QueryJournal>()
+
+  keywordContext(context: ToolIdentity) {
+    if (context.taskID !== this.lifecycle.current?.task_id) throw new Error('词表任务已变化')
+    return this.keywords
+  }
+
+  searchEvent(context: ToolIdentity, stage:'search_begin'|'search_finish', data:Record<string,unknown>) {
+    const journal = this.journals.get(context.taskID ?? '')
+    if (!journal) throw new Error('探索记录已关闭')
+    journal.search(context, stage, data)
+  }
   private placesLease = false
   private translationSource?: { subject: string; body: string }
   private deadline?: ReturnType<typeof setTimeout>
@@ -821,6 +837,7 @@ export class AgentRunController {
     }
     clearTimeout(this.deadline)
     this.deadline = undefined
+    this.journals.get(record.task_id)?.close(record.state)
     if (record.run_id && record.state !== 'succeeded' && record.scope.product_id) {
       try {
         markExplorationRunFailed(record.scope.product_id, record.run_id, record.message)
@@ -1073,6 +1090,8 @@ export class AgentRunController {
         this.documentsRead.clear()
         this.documentOnlyProfile = false
         this.explorationId = ''
+        this.keywords = {}
+        this.plannedWords = []
         this.translationSource = undefined
         return this.prepareTask(trusted ?? request, signal)
       },
@@ -1081,6 +1100,12 @@ export class AgentRunController {
   }
 
   authorize(context: ToolIdentity, args: Record<string, unknown>) {
+    if (context.tool === 'lead-store_keywords_get') {
+      const task = this.lifecycle.current
+      if (!task || context.sessionID !== task.session_id || (!this.keywords.base && !this.keywords.plan)) return
+      if (task.state !== 'running' || task.scope.product_id !== args.product_id) throw new Error('请读取本次任务的产品词表')
+      return task.task_id
+    }
     if (this.hooks.translations?.owns(context.sessionID)) return this.hooks.translations.authorize(context, args)
     if (this.suggestions.owns(context.sessionID)) return this.suggestions.authorize(context, args)
     if (context.sessionID !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
@@ -1105,6 +1130,8 @@ export class AgentRunController {
             ? task.task_type === 'discover-leads-r3'
             : context.tool.startsWith('hunter-api_') && task.task_type === 'enrich-lead-contacts'
       if (!permitted) throw new Error('该外部工具不属于当前任务')
+      if (task.task_type.startsWith('discover-leads') && !this.explorationId)
+        throw new Error('请先调用 exploration_start 创建本次探索记录')
       return task.task_id
     }
     const allowed: Record<TaskSkill, string[]> = {
@@ -1130,6 +1157,9 @@ export class AgentRunController {
       throw new Error('目标产品与任务不一致')
     if (task.task_type.startsWith('discover-leads')) {
       const round = task.task_type === 'discover-leads' ? 'R1' : task.task_type.endsWith('r2') ? 'R2' : 'R3'
+      if ((name === 'lead_append_raw' || args.query_id != null) &&
+          !this.keywords.plan?.planned_query_ids.includes(String(args.query_id)))
+        throw new Error('查询编号不在本次探索计划中')
       if (name === 'exploration_start' && JSON.stringify(args.rounds ?? ['R1']) !== JSON.stringify([round]))
         throw new Error('探索渠道与任务不一致')
       if (
@@ -1211,7 +1241,7 @@ export class AgentRunController {
 
   recordWrite(
     context: ToolIdentity,
-    result: { run_id?: string; lead_id?: string; recipient_key?: string; slots?: [string, string][] },
+    result: WriteSummary & { run_id?: string; lead_id?: string; recipient_key?: string; slots?: [string, string][] },
   ) {
     if (
       context.sessionID !== this.sessionId ||
@@ -1224,7 +1254,14 @@ export class AgentRunController {
     if (name === 'exploration_start' && result.run_id && /^[\w-]+$/.test(result.run_id)) {
       this.explorationId = result.run_id
       this.lifecycle.bindExploration(result.run_id)
+      if (this.keywords.plan && context.taskID) {
+        const pid = this.lifecycle.current.scope.product_id!
+        this.journals.set(context.taskID, new QueryJournal(getWorkspaceRoot(), pid, result.run_id,
+          context.taskID, this.plannedWords, this.keywords.plan))
+        if (this.journals.size > 8) this.journals.delete(this.journals.keys().next().value!)
+      }
     }
+    this.journals.get(context.taskID ?? '')?.write(context, result)
     if (name === 'email_draft_plan' || name === 'email_draft_plan_slot') {
       for (const [lead, key] of result.slots ?? []) {
         if (this.targets.has(lead)) this.expectedSlots.add(JSON.stringify([lead, key]))
@@ -1387,19 +1424,26 @@ export class AgentRunController {
     if (skill === 'expand-keywords' || skill.startsWith('discover-leads')) {
       if (profile.status !== 'ready' || !profile.productNames.length) throw new Error('请先补全产品画像')
     }
-    if (skill === 'expand-keywords') instructions = buildExpandKeywordsPrompt(pid, intensity)
+    if (skill === 'expand-keywords') {
+      const {base,manual,pending} = prepareExpansion(getWorkspaceRoot(), pid, this.lifecycle.current!.task_id)
+      this.keywords = {base}
+      instructions = buildExpandKeywordsPrompt(pid, intensity)
+      if (manual || pending) instructions += '\n已有手工词 ' + manual + ' 条，待确认 ' + pending + ' 条。'
+    }
     else if (skill === 'score-and-dedupe') {
       if (!countRawLeads(pid)) throw new Error('暂无原始线索')
       instructions = buildScoreAndDedupePrompt(pid)
     } else if (skill.startsWith('discover-leads')) {
       const round = skill === 'discover-leads' ? 'R1' : skill.endsWith('r2') ? 'R2' : 'R3'
-      const queries = loadExpansion(pid)?.search_queries ?? []
-      const r2 = round === 'R2' ? planR2Search(getWorkspaceRoot(), queries) : null
-      const available = r2?.count ?? queries.filter((q) =>
-        q.round.toUpperCase() === round && (round !== 'R3' || !q.site_id),
-      ).length
-      if (!available) throw new Error(`没有可用的 ${round} 探索词`)
-      const count = Math.min(p.max_queries ?? available, available)
+      const current = pinKeywords(getWorkspaceRoot(), pid)
+      if (!current) throw new Error('请先扩展关键词')
+      const r2 = round === 'R2' ? planR2Search(getWorkspaceRoot(), current.search_queries) : null
+      const plan = createPlan(current, round, p.max_queries, r2?.sites ?? [])
+      const count = plan.planned_query_ids.length
+      if (!count) throw new Error('没有可用的 ' + round + ' 探索词')
+      this.keywords = {plan}
+      const byId = new Map(current.search_queries.map(q => [q.id,q]))
+      this.plannedWords = plan.planned_query_ids.map(id => byId.get(id)!)
       if (round === 'R3') {
         const lease = await beginPlacesDiscoverRun(this.lifecycle.current!.task_id)
         if (!lease.ok) throw new Error(lease.message)

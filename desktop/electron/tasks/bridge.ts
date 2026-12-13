@@ -11,7 +11,10 @@ export interface ToolIdentity {
   taskID?: string
 }
 type DocumentGrant = { file: string; stamp: string; temporary: boolean; officeCli?: string }
+const searchTools = new Set(['search-api_search_web','places-api_places_text_search','places-api_place_details'])
 export interface TaskReceiver {
+  keywordContext?(identity: ToolIdentity): unknown
+  searchEvent?(identity: ToolIdentity, stage: 'search_begin' | 'search_finish', data: Record<string, unknown>): void
   documentGrant?(context: ToolIdentity, file: unknown): DocumentGrant
   documentRead?(context: ToolIdentity, file: string): void
   disconnect(): void
@@ -31,6 +34,7 @@ export interface TaskReceiver {
 export async function openTaskBridge(receiver: () => TaskReceiver) {
   const pluginKey = randomBytes(32).toString('hex')
   const mcpKey = randomBytes(32).toString('hex')
+  const searchKey = randomBytes(32).toString('hex')
   const documentKey = randomBytes(32).toString('hex')
   const tickets = new Map<
     string,
@@ -42,11 +46,12 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
       res.writeHead(status, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(data))
     }
+    const searchRoute = req.url === '/search_begin' || req.url === '/search_finish'
     const documentRoute = req.url === '/document_open' || req.url === '/document_finish'
     const lifecycle = req.url === '/task_begin' || req.url === '/task_done'
-    if (req.method !== 'POST' || (!lifecycle && !documentRoute && !['/before', '/guard', '/execute', '/commit', '/site_execute', '/mail_translation_save', '/daily_suggestions_save'].includes(req.url ?? '')))
+    if (req.method !== 'POST' || (!lifecycle && !documentRoute && !searchRoute && !['/keywords_get', '/before', '/guard', '/execute', '/commit', '/site_execute', '/mail_translation_save', '/daily_suggestions_save'].includes(req.url ?? '')))
       return reply(404, {})
-    if (req.headers.authorization !== `Bearer ${(req.url === '/before' || req.url === '/guard') ? pluginKey : documentRoute ? documentKey : mcpKey}`)
+    if (req.headers.authorization !== `Bearer ${(req.url === '/before' || req.url === '/guard') ? pluginKey : searchRoute ? searchKey : documentRoute ? documentKey : mcpKey}`)
       return reply(403, {})
     try {
       const chunks: Buffer[] = []
@@ -84,7 +89,8 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
         }
         identity.taskID = receiver().authorize(identity, body.args ?? {})
         const document = tool.startsWith('document-reader_') ? receiver().documentGrant?.(identity, body.args?.file_path) : undefined
-        if (!document && !tool.startsWith('lead-store_')) return reply(200, { ok: true })
+        if (tool === 'lead-store_keywords_get' && !identity.taskID) return reply(200, {ok: true})
+        if (!document && !searchTools.has(tool) && !tool.startsWith('lead-store_')) return reply(200, { ok: true })
         for (const [key, value] of tickets) if (value.expires < Date.now()) tickets.delete(key)
         const ticket = randomUUID()
         tickets.set(ticket, { identity, document, args: body.args ?? {}, expires: Date.now() + 60_000 })
@@ -93,6 +99,22 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
       const { _ticket, ...request } = body
       const ticket = tickets.get(_ticket)
       tickets.delete(_ticket)
+      if (searchRoute) {
+        if (!ticket || ticket.expires < Date.now() || !searchTools.has(ticket.identity.tool) ||
+            ticket.identity.tool !== request.tool || !!ticket.opened !== (req.url === '/search_finish'))
+          throw new Error('无效搜索凭据')
+        const handler = receiver()
+        if (!ticket.opened) {
+          if (!ticket.identity.taskID || handler.authorize(ticket.identity, ticket.args) !== ticket.identity.taskID)
+            throw new Error('探索任务已结束')
+          handler.searchEvent?.(ticket.identity, 'search_begin', request)
+          const receipt = randomUUID()
+          tickets.set(receipt, {...ticket, opened: true, expires: Date.now() + 10 * 60_000})
+          return reply(200, {receipt})
+        }
+        handler.searchEvent?.(ticket.identity, 'search_finish', request)
+        return reply(200, {ok: true})
+      }
       if (documentRoute) {
         const handler = receiver()
         if (!ticket?.document || ticket.expires < Date.now() || ticket.identity.tool !== `document-reader_${request.name}` ||
@@ -119,6 +141,13 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
         ticket.identity.tool !== `lead-store_${req.url === '/execute' || req.url === '/site_execute' ? request.name : req.url!.slice(1)}`
       )
         throw new Error('无效会话凭据')
+      if (req.url === '/keywords_get') {
+        const handler = receiver()
+        if (ticket.args.product_id !== request.product_id || !ticket.identity.taskID ||
+            handler.authorize(ticket.identity, ticket.args) !== ticket.identity.taskID)
+          throw new Error('读取词表与当前任务不一致')
+        return reply(200, handler.keywordContext?.(ticket.identity) ?? {})
+      }
       if (req.url === '/mail_translation_save') {
         const handler = receiver()
         if (!handler.saveTranslation || !ticket.identity.taskID || request.task_id !== ticket.identity.taskID)
@@ -148,7 +177,9 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
           throw new Error('正在创建探索记录')
         const receipt = randomUUID()
         receipts.set(receipt, ticket.identity)
-        return reply(200, { ok: true, receipt })
+        const keywordContext = ['keywords_save', 'exploration_start'].includes(request.name)
+          ? receiver().keywordContext?.(ticket.identity) : undefined
+        return reply(200, { ok: true, receipt, keywordContext })
       }
       if (
         req.url === '/task_done' &&
@@ -175,6 +206,7 @@ export async function openTaskBridge(receiver: () => TaskReceiver) {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     pluginKey,
+    searchKey,
     documentKey,
     mcpKey,
     close() {

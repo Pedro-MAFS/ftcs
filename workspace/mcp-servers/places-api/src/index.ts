@@ -2,6 +2,13 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { tracedSearch } from "../../shared/search-trace.mjs";
+
+const traceParams = {
+  _ticket: z.string().optional().describe('Desktop runtime only; omit.'),
+  query_id: z.string().optional().describe('词表原编号，如 q_001。补搜和详情用所属主词编号'),
+  purpose: z.enum(['primary','supplement']).optional().describe('原词主搜用 primary，补查官网或详情用 supplement'),
+};
 import { readDetailsCache, readSearchCache, writeDetailsCache, writeSearchCache } from "./cache.js";
 import {
   PlacesHttpError,
@@ -85,6 +92,7 @@ server.tool(
   "places_text_search",
   "Google Places Text Search (Pro FieldMask). Returns local merchants for R3 map discovery. Requires GOOGLE_PLACES_API_KEY.",
   {
+    ...traceParams,
     textQuery: z.string().describe("Natural language query: city/region + category (R3 keyword)"),
     languageCode: z.string().default("en").describe("BCP-47 language, e.g. en, de"),
     regionCode: z
@@ -93,7 +101,8 @@ server.tool(
       .describe("ISO 3166-1 alpha-2 region bias, e.g. DE, US"),
     pageSize: textSearchPageSizeSchema,
   },
-  async ({ textQuery, languageCode, regionCode, pageSize }) => {
+  async (input) => tracedSearch("places-api_places_text_search", input, async () => {
+    const { textQuery, languageCode, regionCode, pageSize } = input;
     const trimmedQuery = textQuery.trim();
     if (!trimmedQuery) {
       return errorPayload("PLACES_INVALID_ARGUMENT", "textQuery 不能为空");
@@ -156,17 +165,19 @@ server.tool(
       const message = error instanceof Error ? error.message : String(error);
       return errorPayload("PLACES_HTTP_ERROR", message);
     }
-  },
+  })
 );
 
 server.tool(
   "place_details",
   "Google Place Details (Enterprise FieldMask) for a single placeId — includes websiteUri when available.",
   {
+    ...traceParams,
     placeId: z.string().describe("Place ID from places_text_search"),
     languageCode: z.string().default("en").describe("BCP-47 language, e.g. en, de"),
   },
-  async ({ placeId, languageCode }) => {
+  async (input) => tracedSearch("places-api_place_details", input, async () => {
+    const { placeId, languageCode } = input;
     const trimmedId = placeId.trim();
     if (!trimmedId) {
       return errorPayload("PLACES_INVALID_ARGUMENT", "placeId 不能为空");
@@ -222,7 +233,7 @@ server.tool(
       const message = error instanceof Error ? error.message : String(error);
       return errorPayload("PLACES_HTTP_ERROR", message);
     }
-  },
+  })
 );
 
 async function main(): Promise<void> {

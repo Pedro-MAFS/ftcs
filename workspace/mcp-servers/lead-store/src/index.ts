@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { businessTool, registerTaskTools } from "./task-tools.js";
+import { plannedQueries, isManual } from './keyword-versions.js'
+import { getDedupeKey } from './lead-scorer.js'
+import { businessTool, keywordReadContext, registerTaskTools } from "./task-tools.js";
 import { z } from "zod";
 import {
   classifyInputFile,
@@ -25,7 +27,7 @@ import {
   saveKeywords,
   saveProfile,
 } from "./storage.js";
-import { KeywordExpansionInputSchema, keywordSaveReceipt } from "./keyword-types.js";
+import { GeneratedExpansionSchema, keywordSaveReceipt } from "./keyword-types.js";
 import { RawLeadInputSchema } from "./lead-types.js";
 import { PersonInputSchema } from "./person-types.js";
 import {
@@ -226,13 +228,32 @@ businessTool(server,
 
 server.tool(
   "keywords_get",
-  "Load keyword expansion for a product.",
+  "读取词表。探索中按已固定的本次计划返回，next_offset 非空时继续翻页。view=manual 仅看手工词和待确认项。",
   {
     product_id: z.string(),
+    view: z.enum(['all','manual']).optional(),
+    offset: z.number().int().nonnegative().default(0),
+    _ticket: z.string().optional().describe('Desktop runtime only; omit.'),
   },
-  async ({ product_id }) => {
+  async ({ product_id, view, offset, _ticket }) => {
     const root = getProjectRoot();
-    const expansion = loadKeywords(root, product_id);
+    const { plan, base } = await keywordReadContext(_ticket, product_id)
+    if (plan) {
+      const {rows} = plannedQueries(root, product_id, plan)
+      const page = rows.slice(offset, offset + 15)
+      const next = offset + page.length
+      return { content: [{ type: "text", text: JSON.stringify({ product_id, total: rows.length,
+        search_queries: page, next_offset: next < rows.length ? next : null }) }] }
+    }
+    const expansion = loadKeywords(root, product_id, view === 'manual' ? base?.version ?? undefined : undefined);
+    if (view === 'manual' && expansion) {
+      const rows = [...expansion.search_queries.filter(isManual), ...expansion.review_queries ?? []]
+      const next = offset + 15
+      const page = rows.slice(offset, next)
+      return { content: [{ type: 'text', text: JSON.stringify({product_id,
+        search_queries: page.filter(q => !('reason' in q)), review_queries: page.filter(q => 'reason' in q),
+        next_offset: next < rows.length ? next : null}) }] }
+    }
     if (!expansion) {
       return {
         isError: true,
@@ -256,12 +277,12 @@ server.tool(
 
 businessTool(server,
   "keywords_save",
-  "为已就绪的产品保存完整获客词表，替换原词表。提交五维短语（无内容时填空数组）和所有查询。自动分配查询 ID、生成时间及统计，返回保存路径、各渠道、维度、语言标记及 R2 各站点的条数。",
+  "保存五维短语与本次新生成的查询，每条必填 buyer_type、intent，有明确市场时填写 market。自动合并手工词，需暂停的手工词放入 expansion.manual_review。自动分配查询 ID、生成时间及统计，返回保存路径、各渠道、维度、语言标记及 R2 各站点的条数。",
   {
     product_id: z.string(),
-    expansion: KeywordExpansionInputSchema,
+    expansion: GeneratedExpansionSchema,
   },
-  async ({ product_id, expansion }) => {
+  async ({ product_id, expansion }, context) => {
     const root = getProjectRoot();
     const profile = loadProfile(root, product_id);
     if (!profile) {
@@ -313,7 +334,7 @@ businessTool(server,
     }
 
     try {
-      const saved = saveKeywords(root, product_id, expansion);
+      const saved = saveKeywords(root, product_id, expansion, context.base);
       return {
         content: [{ type: "text", text: JSON.stringify(keywordSaveReceipt(saved), null, 2) }],
       };
@@ -434,6 +455,8 @@ businessTool(server,
             {
               success: true,
               lead_id: saved.lead.id,
+              first_discovery: saved.lead.first_discovery,
+              dedupe_key: getDedupeKey(saved.lead),
               raw_path: `data/leads/${product_id}/raw/${round}.jsonl`,
             },
             null,
@@ -451,6 +474,7 @@ businessTool(server,
   {
     product_id: z.string(),
     lead_id: z.string(),
+    query_id: z.string().optional().describe("本次发现该公司的计划词编号"),
     businessModel: z.unknown().optional(),
     productsBrands: z.unknown().optional(),
     targetMarket: z.unknown().optional(),
@@ -566,7 +590,7 @@ businessTool(server,
     product_id: z.string(),
     rounds: z.array(z.enum(["R1", "R2", "R3", "R4"])).default(["R1"]),
   },
-  async ({ product_id, rounds }) => {
+  async ({ product_id, rounds }, context) => {
     const root = getProjectRoot();
     const profile = loadProfile(root, product_id);
     if (!profile) {
@@ -585,7 +609,8 @@ businessTool(server,
       };
     }
 
-    const run = createExplorationRun(root, product_id, rounds);
+    if (context.plan) plannedQueries(root, product_id, context.plan)
+    const run = createExplorationRun(root, product_id, rounds, context.plan);
     return {
       content: [
         {
@@ -612,6 +637,9 @@ businessTool(server,
   {
     product_id: z.string(),
     run_id: z.string(),
+    query_progress: z.object({
+      query_id: z.string(), state: z.enum(['complete','partial']), reason: z.string().max(300).optional()
+    }).optional().describe("每条词处理结束时提交。仍有候选未核实用 partial 并说明原因。中途报错不提前收尾。"),
     queries_executed: z.number().int().nonnegative().optional(),
     leads_found: z.number().int().nonnegative().optional(),
     search_calls: z.number().int().nonnegative().optional(),
