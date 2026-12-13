@@ -163,6 +163,18 @@ test('real stdio + plugin + bridge: short PDF, missing text, fresh authorization
   await call('document_read', file, {}, /无法解析/)
 })
 
+test('a burst of nine document_info calls completes without client retries', async t => {
+  const { folder, call } = await start(t)
+  const files = Array.from({ length: 9 }, (_, i) => path.join(folder, `选型手册-${i}.pdf`))
+  for (const [i, file] of files.entries()) await pdf(file, Array(i + 1).fill('decking'))
+
+  const results = await Promise.all(files.map(file => call('document_info', file)))
+  for (const [i, result] of results.entries()) {
+    assert.equal(result.file_path, files[i])
+    assert.equal(result.total, i + 1)
+  }
+})
+
 test('search reaches page 120 beyond 512 KiB and continuations preserve a long page', async t => {
   const { folder, call } = await start(t)
   const file = path.join(folder, '画册.pdf')

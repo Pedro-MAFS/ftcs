@@ -3,6 +3,7 @@ import { open, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { officeJob, officeScreenshot } from './office.js'
+import { withReadSlot } from './read-queue.js'
 import type { RenderJob, Rendered } from './render.js'
 import type { Document } from './parse.js'
 import { queryDocument, type Operation, type Query } from './query.js'
@@ -24,7 +25,6 @@ export type Job = ParseJob | RenderJob
 const MB = 1024 * 1024
 const cache = new Map<string, { doc: Document; size: number }>()
 let cachedBytes = 0
-let active = 0
 
 // Keep derived data out of the workspace. Temporary files are scoped to the
 // granting session. Every cache lookup follows a fresh desktop authorization.
@@ -82,9 +82,7 @@ async function original(grant: Grant, signal: AbortSignal) {
 }
 
 export async function readDocument(grant: Grant, name: Operation, args: Query, signal: AbortSignal) {
-  if (active >= 2) throw new Error('已有两个文档正在读取，请稍后重试。')
-  active++
-  try {
+  return withReadSlot(signal, async () => {
     const format = path.extname(grant.file).slice(1).toLowerCase()
     if (format === 'doc' || format === 'xls' || format === 'ppt')
       throw new Error(`不支持旧版 .${format} 文件，请先另存为 .${format}x 后重新选择。`)
@@ -142,7 +140,5 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
       hasText: response.hasText, image: undefined, hasImage: false,
       result: { ...response.result, ...(info ? { render: { image: vision, ocr: true, unit } } : {}) },
     }
-  } finally {
-    active--
-  }
+  })
 }
