@@ -30,7 +30,7 @@ function hasAnyMirror(mirrors: DownloadMirror[]): boolean {
       <div class="container">
         <h1>下载外贸获客桌面智能体</h1>
         <p>
-          FTCS 是运行在 Windows 上的外贸工作台。你可以从产品资料出发寻找买家、审核开发信、翻译往来邮件，也可以搭建独立站，结合 Google 搜索表现查看每日优化建议。
+          FTCS 是运行在 Windows 上的外贸工作台。你可以用当地语言搜索海外买家、审核开发信、翻译来信和草稿，也可以搭建独立站，结合 Google 搜索表现查看每日优化建议。
         </p>
         <p>
           <RouterLink to="/">← 返回了解外贸获客智能体</RouterLink>
@@ -119,7 +119,7 @@ function hasAnyMirror(mirrors: DownloadMirror[]): boolean {
             <article>
               <span>03</span>
               <h4>导入官网 / 说明书开跑</h4>
-              <p>生成可编辑产品画像，自动探索并输出 A/B/C 分级线索与定制开发信草稿。</p>
+              <p>从官网、Office 文档或 PDF 生成产品画像，按目标市场扩展搜索词、寻找买家。</p>
             </article>
           </div>
         </section>

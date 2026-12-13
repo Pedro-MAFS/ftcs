@@ -87,11 +87,13 @@ opencode --version
 
 > **说明**：完成应用内一键安装后，环境检测 **只认应用私有 OpenCode**，不再回退 npm 或系统 PATH。
 
-<h2 id="officecli">OfficeCLI（可选）</h2>
+<h2 id="officecli">阅读 PDF 和 Office 文档</h2>
 
-若要用 **Word / Excel / PPT**（`.docx` / `.xlsx` / `.pptx`）生成产品画像，可在首次引导或生成提示中**一键安装 OfficeCLI**（装到应用数据目录，不进入主安装包）。未安装时仍可用官网与文本文件生成；遇 Office 文件时可选择安装、跳过该文件或取消。
+**PDF** 可以直接使用。智能体会按需读取文字、查看页面，也能在本机识别扫描页中的简体中文和英文。无需为 PDF 安装 OfficeCLI。
 
-当前不覆盖 PDF、老格式 `.doc` 的抽取。
+**Word、Excel 和 PPT** 支持 `.docx`、`.xlsx` 和 `.pptx`。首次引导或生成画像时，可按提示一键安装 OfficeCLI。查看 Office 文档的版面还需要本机有 Chrome 或 Edge 等兼容浏览器。暂时不安装 OfficeCLI 时，可以跳过 Office 文件，先用官网、文本或 PDF 生成画像。
+
+如果手里是 `.doc`、`.xls` 或 `.ppt`，请先用 Office 或 WPS 打开，选择「另存为」保存成对应的新格式，再把新文件加入资料库。直接修改扩展名无法转换文件。
 
 ## 首次启动
 
