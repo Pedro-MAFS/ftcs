@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { saveProfile, profileForReader, loadProfile, listProfiles, saveKeywords, loadKeywords } from "./storage.js";
+import { ProductProfileInputSchema } from "./profile-types.js";
+import { evaluateProfile, saveProfile, profileForReader, loadProfile, listProfiles, saveKeywords, loadKeywords } from "./storage.js";
 
 function createTempProject(): string {
   const dir = mkdtempSync(join(tmpdir(), "ftcs-test-"));
@@ -52,6 +53,75 @@ test("saveProfile creates and updates product profile", () => {
     assert.equal(second.created, false);
     assert.equal(second.profile.competitors.length, 1);
     assert.equal(second.profile.readiness.score, 100);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("profile status uses the workspace threshold on the first save and on updates", () => {
+  const root = createTempProject();
+  try {
+    const legacy = {
+      company: { name: "ACME", website: "https://example.com" },
+      products: [{ name: "Valve", use_cases: ["Water"] }],
+      buyer_personas: [{ role: "Buyer" }],
+      target_markets: { regions: ["EU"] },
+      status: "draft", readiness: { score: 0 }, version: 20, updated_at: "2099-01-01",
+    };
+    const parsed = ProductProfileInputSchema.parse(legacy);
+    assert.deepEqual(Object.keys(parsed).sort(), ["buyer_personas", "company", "products", "target_markets"]);
+    const { profile } = saveProfile(root, legacy, "p");
+    assert.equal(profile.readiness.score, 90);
+    assert.equal(profile.status, "ready");
+    assert.equal(profile.version, 1);
+
+    writeFileSync(join(root, "config/scoring-rules.yaml"), "profile_readiness_threshold: 95\n", "utf8");
+    assert.equal(evaluateProfile(root, parsed).status, "draft");
+    const echoed = { ...legacy, status: "ready" };
+    assert.equal(saveProfile(root, echoed, "p").profile.status, "draft");
+    assert.equal(saveProfile(root, { competitors: [{ name: "Rival" }] }, "p").profile.status, "ready");
+    assert.equal(saveProfile(root, { products: [] }, "p").profile.status, "draft");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("profile source timestamps come from the server and survive edits and reordering", () => {
+  const root = createTempProject();
+  try {
+    const folder = join(root, "data/products/p/inputs");
+    const file = "data/products/p/inputs/说明.md";
+    const imported = "2020-01-01T00:00:00.000Z";
+    const future = "2099-01-01T00:00:00.000Z";
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "_sources.json"), JSON.stringify({ created_at: imported, files: [file] }), "utf8");
+    const website = { type: "website" as const, url: "https://example.com", crawled_at: future };
+    const document = { type: "file" as const, path: file, uploaded_at: future };
+    const input = { source_inputs: [website, document], created_at: future, updated_at: future };
+    assert.deepEqual(ProductProfileInputSchema.parse(input), { source_inputs: [
+      { type: "website", url: website.url }, { type: "file", path: file },
+    ] });
+    const first = saveProfile(root, input, "p").profile;
+    assert.notEqual(first.created_at, future);
+    assert.equal(first.source_inputs[0].crawled_at, first.created_at);
+    assert.equal(first.source_inputs[1].uploaded_at, imported);
+    assert.deepEqual(saveProfile(root, { company: { name: "A" } }, "p").profile.source_inputs, first.source_inputs);
+
+    // Reproduce a previous save with a valid timestamp and an impossible one.
+    first.source_inputs[0].crawled_at = imported;
+    first.source_inputs.push({ ...website, url: website.url + "/old" });
+    writeFileSync(join(folder, "../profile.json"), JSON.stringify(first), "utf8");
+    const next = saveProfile(root, { source_inputs: [
+      { ...document, path: file.replaceAll("/", "\\") },
+      { ...website, note: "Company" }, { ...website, url: website.url + "/new" },
+      { ...website, url: website.url + "/old" },
+    ] }, "p").profile;
+    assert.equal(next.source_inputs[0].uploaded_at, imported);
+    assert.equal(next.source_inputs[1].crawled_at, imported);
+    assert.equal(next.source_inputs[1].note, "Company");
+    assert.equal(next.source_inputs[2].crawled_at, next.updated_at);
+    assert.equal(next.source_inputs[3].crawled_at, next.updated_at);
+    assert.deepEqual(saveProfile(root, { source_inputs: [] }, "p").profile.source_inputs, []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

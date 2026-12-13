@@ -64,7 +64,8 @@ export function mergeSourceInputs(
     if (!url || seenUrls.has(url)) continue
     seenUrls.add(url)
     const prev = existing.find((row) => row.type === 'website' && String(row.url ?? '') === url)
-    requiredWebsites.push(prev ? { ...prev } : { type: 'website', url, crawled_at: fallbackTime })
+    // Selecting a bookmark alone does not establish that its page was read.
+    requiredWebsites.push(prev ? { ...prev } : { type: 'website', url })
   }
 
   const extraWebsites = existing.filter((row) => {

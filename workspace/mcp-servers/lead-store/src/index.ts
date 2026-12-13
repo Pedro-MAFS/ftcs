@@ -13,10 +13,10 @@ import {
   IMAGE_EXTENSIONS,
 } from "./file-types.js";
 import { ProductProfileInputSchema } from "./profile-types.js";
-import { computeReadiness, resolveStatus } from "./readiness.js";
 import { generateProductId } from "./product-id.js";
 import {
   ensureInputsDir,
+  evaluateProfile,
   getProjectRoot,
   listProfiles,
   profileForReader,
@@ -65,9 +65,9 @@ registerTaskTools(server);
 
 businessTool(server,
   "product_save",
-  "Save or update a product profile. Auto-computes readiness score and status.",
+  "Save or update a product profile. Submit business fields and source references only. The server assigns status, readiness, version and all timestamps. Omit unchanged fields.",
   {
-    product_id: z.string().optional().describe("Existing product ID. Omit to create new."),
+    product_id: z.string().optional().describe("Use the product ID assigned by task_begin for this profile."),
     profile: ProductProfileInputSchema.describe("Product profile fields to save"),
   },
   async ({ product_id, profile }) => {
@@ -163,14 +163,7 @@ server.tool(
   },
   async ({ profile }) => {
     const root = getProjectRoot();
-    const readiness = computeReadiness({
-      company: profile.company ?? {},
-      products: profile.products ?? [],
-      buyer_personas: profile.buyer_personas ?? [],
-      target_markets: profile.target_markets ?? {},
-      competitors: profile.competitors ?? [],
-    });
-    const status = resolveStatus(readiness);
+    const { readiness, status } = evaluateProfile(root, profile);
     return {
       content: [
         {

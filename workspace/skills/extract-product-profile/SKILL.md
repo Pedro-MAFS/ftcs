@@ -73,8 +73,8 @@ outputs:
 - 两者都有 → 分别执行后 **合并进同一份画像**
 - **仅图片、无官网无文本**：允许执行；Read 全部图片后组装画像；若全部 Read 失败 → 提示用户补充 txt 或官网
 - `source_inputs`：
-  - 每个官网 URL 一条 `{ "type": "website", "url": "...", "crawled_at": "..." }`
-  - 每个已读文本一条 `{ "type": "file", "path": "data/products/{id}/inputs/…", "uploaded_at": "..." }`
+  - 每个官网 URL 一条 `{ "type": "website", "url": "..." }`
+  - 每个已读文本一条 `{ "type": "file", "path": "data/products/{id}/inputs/…" }`
   - **不要**把 `inputs/` 里的网站书签 markdown（frontmatter `type: website`）写成 `type: file`
 
 ### Step 2A：网站分支（chrome-devtools-mcp）
@@ -102,7 +102,7 @@ outputs:
     - 认证（ISO、CE、UL 等）
     - 联系方式、差异化卖点
   - **停止探索的条件**（满足其一即可）：
-    - 已能构建完整画像，预计 `readiness.score >= 60`
+    - 已收集足够的公司、产品、应用场景、买家和目标市场信息
     - 继续访问新页面不再带来有价值的画像字段
     - 网站结构已穷尽，或剩余链接与画像无关
 5. 合并所有已访问页面信息，整理为画像字段；在 `source_inputs` 中可记录主要访问过的 URL
@@ -116,7 +116,7 @@ outputs:
   - 公司信息、产品列表、规格、MOQ、目标市场等
 3. 在 `source_inputs` 中记录：
   ```json
-   { "type": "file", "path": "data/products/{id}/inputs/xxx.txt", "uploaded_at": "..." }
+   { "type": "file", "path": "data/products/{id}/inputs/xxx.txt" }
   ```
 
 ### Step 2C：图片分支（Read 多模态）
@@ -127,7 +127,7 @@ outputs:
 2. 某张图片 Read 失败 → **跳过该张**，继续处理其它文件；在最终汇报中说明
 3. 在 `source_inputs` 中记录（path 为 inputs 下 **原图** 路径）：
   ```json
-   { "type": "file", "path": "data/products/{id}/inputs/…/样品图.jpg", "uploaded_at": "..." }
+   { "type": "file", "path": "data/products/{id}/inputs/…/样品图.jpg" }
   ```
 
 ### Step 2D：Office 与 PDF 原件
@@ -138,14 +138,13 @@ outputs:
 
 ### Step 3：构建画像对象
 
-组装 `ProductProfile`（路径：`data/products/{product_id}/profile.json`）。必填/推荐字段如下。
+按以下结构准备 `product_save` 的 `profile`。只提交业务字段和来源，省略就绪度、状态、版本和所有时间字段。修改画像时沿用此规则，不要把 `product_get` 的完整结果原样回传。
 
 **顶层**
 
 | 字段 | 必填 | 说明 |
 |------|------|------|
 | `id` | 是 | 与目录名一致，格式 `prod_{YYYYMMDD}_{seq}` |
-| `status` | 是 | 由就绪度决定：`draft` / `ready` |
 | `company` | 是 | 卖方公司 |
 | `products` | 是 | 至少一个产品 |
 | `buyer_personas` | 推荐 | 目标买家 |
@@ -158,10 +157,6 @@ outputs:
 ```json
 {
   "id": "prod_20260712_001",
-  "version": 1,
-  "created_at": "ISO8601",
-  "updated_at": "ISO8601",
-  "status": "draft",
   "company": {
     "name": "...",
     "website": "https://...",
@@ -202,15 +197,15 @@ outputs:
 网站输入时 `source_inputs` 记录：
 
 ```json
-{ "type": "website", "url": "...", "crawled_at": "ISO8601" }
+{ "type": "website", "url": "..." }
 ```
 
 官网 + 文本同时存在时，两类都要有，例如：
 
 ```json
 [
-  { "type": "website", "url": "https://example.com", "crawled_at": "ISO8601" },
-  { "type": "file", "path": "data/products/prod_…/inputs/绿森/说明.md", "uploaded_at": "ISO8601" }
+  { "type": "website", "url": "https://example.com" },
+  { "type": "file", "path": "data/products/prod_…/inputs/绿森/说明.md" }
 ]
 ```
 
@@ -222,7 +217,7 @@ outputs:
 - `buyer_personas`：+20
 - `target_markets.regions`：+15
 - `competitors`：+10
-- `score < 60` → `status = draft`，需追问补全后再探索
+- 就绪阈值由工作区配置决定，以 `product_save` 返回的状态为准。无需自行读取评分配置、检查代码或重复保存。
 
 ### Step 4：保存与就绪度检查
 
@@ -258,7 +253,7 @@ outputs:
 | 网站无法访问              | 告知用户检查 URL，建议改提供文本资料                      |
 | 内置浏览器不可用 | 停止打开网站。告诉用户：内置浏览器未就绪，请重新检测或重启应用。已有文本或图片则继续生成 |
 | 特殊文件                | 跳过该文件，有官网或文本则继续生成；不要整次停止           |
-| 画像分数 < 60           | 保存为 `draft`，追问后继续                         |
+| 保存结果为 `draft`      | 根据缺失字段追问后继续                           |
 
 
 ## 示例对话

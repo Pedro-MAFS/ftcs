@@ -6,7 +6,7 @@
 
 | Tool | 说明 |
 |------|------|
-| `product_save` | 保存/更新产品画像，自动计算就绪度 |
+| `product_save` | 保存或更新产品画像，自动计算就绪度和状态，记录来源时间 |
 | `product_get` | 按 ID 读取画像 |
 | `product_list` | 列出所有画像 |
 | `product_generate_id` | 生成新产品 ID |
@@ -78,6 +78,14 @@ npm test
 - 探索记录：`data/exploration/{product_id}/runs/{run_id}.json`
 - 输入归档：`data/products/{product_id}/inputs/`
 - 就绪度阈值：`config/scoring-rules.yaml` → `profile_readiness_threshold`
+
+### 画像保存
+
+`product_save` 使用 `task_begin` 分配或确认的 `product_id`。只提交需要修改的业务字段。修改来源列表时传完整数组，省略列表则保留原有记录。旧客户端传入的状态、就绪度、版本和时间字段会被忽略。
+
+- 保存时根据合并后的画像和工作区阈值判定 `draft` 或 `ready`。`profile_compute_readiness` 对传入的画像使用相同阈值。已归档和已删除的画像保持原状态。
+- 新网站来源的 `crawled_at` 使用本机时间，记录该 URL 首次写入画像的保存时间。同一批次的 URL 共享时间戳。仅从书签清单补入的 URL 没有抓取时间。
+- 文件来源的 `uploaded_at` 优先取 `inputs/_sources.json` 中对应文件的导入批次时间，缺失时取保存时间。再次提交相同 URL 或文件路径会保留已有的有效时间。
 
 ## 工作区每日建议
 

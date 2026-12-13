@@ -213,7 +213,7 @@ function buildPrompt(bootstrap: BootstrapResult): string {
     '4. source_inputs 必须记录：每个官网 URL 一条 type:website；每个已读文件一条 type:file（path 用上面的 inputs 路径）。不要把网站书签 md 写成 type:file。',
     '5. Office 和 PDF 按 read-document 指引用 document-reader 读取以上原件，在 source_inputs.note 写明采用的页、段落、表格或单元格。说明未读范围及失败原因，所有来源都不可用时不要保存，调用 task_done 报 failed。',
     '6. 列表中的 .jpg/.png/.webp 等为图片，须 Read 多模态理解；某张 Read 失败则跳过该文件并继续，在汇报中说明。',
-    '7. readiness 由 lead-store 计算，不要手改。',
+    '7. 只提交画像业务字段和来源。就绪度、状态、版本和时间由 lead-store 管理，以 product_save 返回的结果为准。',
     '8. 完成后用简短中文汇报：产品 ID、公司名、核心产品、就绪度分数与 status、缺失字段、下一步建议。',
     '',
     `来源清单：data/products/${bootstrap.productId}/inputs/_sources.json`,

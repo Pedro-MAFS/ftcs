@@ -17,13 +17,12 @@ const manifest: SourcesManifest = {
 }
 
 describe('mergeSourceInputs', () => {
-  it('fills missing website and file entries from _sources.json', () => {
+  it('fills missing sources without treating bookmark selection as a website crawl', () => {
     const merged = mergeSourceInputs([], manifest)
     assert.deepEqual(merged, [
       {
         type: 'website',
         url: 'https://www.example.com',
-        crawled_at: '2026-08-18T00:00:00.000Z',
       },
       {
         type: 'file',

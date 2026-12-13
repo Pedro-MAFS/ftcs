@@ -73,19 +73,22 @@ export const ProductProfileSchema = z.object({
 export type ProductProfile = z.infer<typeof ProductProfileSchema>;
 export type Readiness = z.infer<typeof ReadinessSchema>;
 
+// Keep the write contract separate from the persisted profile. Zod strips
+// server-managed fields if an older client echoes a product_get response.
+export const SourceInputWriteSchema = SourceInputSchema.omit({
+  crawled_at: true,
+  uploaded_at: true,
+  created_at: true,
+});
+
 export const ProductProfileInputSchema = z.object({
   id: z.string().optional(),
-  version: z.number().optional(),
-  created_at: z.string().optional(),
-  updated_at: z.string().optional(),
-  status: z.enum(["draft", "ready", "archived"]).optional(),
-  readiness: ReadinessSchema.optional(),
   company: CompanySchema.optional(),
   products: z.array(ProductItemSchema).optional(),
   buyer_personas: z.array(BuyerPersonaSchema).optional(),
   target_markets: TargetMarketsSchema.optional(),
   competitors: z.array(CompetitorSchema).optional(),
-  source_inputs: z.array(SourceInputSchema).optional(),
+  source_inputs: z.array(SourceInputWriteSchema).optional(),
 });
 
 export type ProductProfileInput = z.infer<typeof ProductProfileInputSchema>;
