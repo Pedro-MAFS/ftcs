@@ -45,7 +45,7 @@
 
 每日建议由桌面创建专用会话，使用工作区级任务 generate-daily-suggestions，scope 和 parameters 传空对象。从 prepared 给出的近期变化入手，可按需回看更早的业务记录。通过 daily_suggestions_save 保存当日清单，收到回执后再 task_done。
 
-邮箱气泡发起的单封翻译使用桌面创建的后台会话和 `translate-mail-message` Skill。按桌面绑定的任务参数开始，在 `mail_translation_save` 返回成功回执后结束任务；翻译状态与译文展示在原邮件气泡。
+邮箱气泡和写信框发起的翻译使用桌面创建的后台会话和 `translate-mail-message` Skill。按桌面绑定的任务参数开始，在 `mail_translation_save` 返回成功回执后结束任务；按 prepared.target_language 翻译，结果由桌面展示在原邮件气泡或写回当前草稿，用户自行决定是否发送。
 
 ## 阅读资料
 

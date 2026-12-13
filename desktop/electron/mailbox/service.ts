@@ -6,7 +6,7 @@ import { connectImap, imapClient, verify, diagnostic, smtpSubmit, type MailCrede
 import { gmailSubmit } from './gmail-api'
 import { refreshGmail, type GmailTokens } from './gmail-auth'
 import type { AccountSettings } from './types'
-import type { SubmitMail } from './composer-store'
+import type { DraftTranslator, SubmitMail } from './composer-store'
 import { clearAttachmentPreviews, localAttachment } from './attachments'
 import { importFolder } from './import'
 import { ReadOnlyInbox, syncFlags } from './flags'
@@ -52,6 +52,7 @@ export class MailboxService {
     private notifications?: { show(target: MailTarget, sender: string, count: number): void; clear(): void },
     private authorizeGmail?: (signal: AbortSignal, hint?: string) => Promise<{ settings: AccountSettings; tokens: GmailTokens }>,
     private stopTranslations?: () => void,
+    private translations?: DraftTranslator,
   ) {}
   private gmailFlow?: AbortController
   private refreshing?: Promise<MailCredential>
@@ -210,6 +211,21 @@ export class MailboxService {
     switch (action.kind) {
       case 'get':
         return store.view(email, self)
+      case 'set-language':
+        store.setLanguage(email, action.language)
+        return store.view(email, self)
+      case 'translate':
+        if (!this.translations) throw new Error('邮件翻译服务不可用。')
+        return store.translate(email, self, action.version, this.translations, { context: ctx, account: id, check: guard }, this.notify)
+      case 'cancel-translation':
+        if (!this.translations) throw new Error('邮件翻译服务不可用。')
+        store.cancelTranslation(email, action.version, action.attempt, this.translations)
+        return store.view(email, self)
+      case 'restore-original': {
+        const view = store.restoreOriginal(email, self, action.version)
+        this.notify()
+        return view
+      }
       case 'get-template':
         return { ...store.view(email, self), bodyTemplate: store.bodyTemplate() }
       case 'set-template':

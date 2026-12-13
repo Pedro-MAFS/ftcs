@@ -7,6 +7,9 @@ import { append, eachLine, read, readAt, save, uuid, type Position } from './sto
 import { key } from './types'
 import {
   envelope,
+  translating,
+  type TranslationLanguage,
+  type DraftTranslationStatus,
   validAddress,
   type ComposerAction,
   type ComposerView,
@@ -18,8 +21,12 @@ import {
 } from './compose-types'
 import { localAttachment } from './attachments'
 import { composeBody } from './html-body'
+import { prepareDraftTranslation } from './draft-translation'
+import type { DraftAccess, MailTranslationRunner } from './translation-runner'
 
 import type { OutreachSource, OutreachResult, ReviewSend, ReviewSlot } from './outreach-types'
+
+export type DraftTranslator = Pick<MailTranslationRunner, 'requestDraft' | 'cancelDraft'>
 
 interface Attempt extends SendResult {
   attempt_id: string
@@ -61,6 +68,8 @@ function status(a?: SendResult): SendResult | undefined {
 }
 export class ComposerStore {
   private drafts = new Map<string, Draft>()
+  private originals = new Map<string, DraftInput>()
+  private translations = new Map<string, DraftTranslationStatus>()
   private attempts = new Map<string, AttemptEntry>()
   private byInternetId = new Map<string, AttemptEntry>()
   private byAttemptId = new Map<string, AttemptEntry>()
@@ -112,8 +121,11 @@ export class ComposerStore {
       sends = path.join(this.dir, 'sends')
     if (fs.existsSync(drafts))
       for (const f of fs.readdirSync(drafts)) {
-        if (f.endsWith('.json') && uuid(f.slice(0, -5)))
-          this.drafts.set(f.slice(0, -5), read<Draft>(path.join(drafts, f)))
+        if (f.endsWith('.json') && uuid(f.slice(0, -5))) {
+          const { translation_original, ...draft } = read<Draft & { translation_original?: DraftInput }>(path.join(drafts, f))
+          this.drafts.set(f.slice(0, -5), draft)
+          if (translation_original) this.originals.set(draft.draft_id, translation_original)
+        }
       }
     if (fs.existsSync(sends))
       for (const f of fs
@@ -184,19 +196,86 @@ export class ComposerStore {
     const a = this.latest.get(draft.draft_id)
     return {
       draft,
+      translationLanguage: this.index.translationLanguage(draft.contact_id),
+      translation: this.translations.get(draft.draft_id),
+      canRestoreOriginal: this.originals.has(draft.draft_id),
       quote: draft.quoted_message_id
         ? this.index.original(draft.quoted_message_id, draft.contact_id).quote
         : undefined,
       result: a?.draftRev === draft.rev ? status(a) : undefined,
     }
   }
-  private version(email: string, v: Version) {
+  setLanguage(email: string, language: TranslationLanguage) {
+    const d = this.existing(email)
+    if (d) this.version(email, d)
+    this.index.setTranslationLanguage(email, language)
+  }
+  translate(
+    email: string,
+    self: string,
+    version: Version,
+    runner: DraftTranslator,
+    access: DraftAccess,
+    notify: () => void,
+  ) {
+    const draft = this.version(email, version)
+    if (!draft) throw new Error('请先输入要翻译的文字。')
+    const source = prepareDraftTranslation(draft)
+    const id = draft.draft_id
+    const attempt = randomUUID()
+    this.translations.set(id, { attempt_id: attempt, state: 'queued' })
+    try {
+      runner.requestDraft(access, attempt, {
+        language: this.index.translationLanguage(draft.contact_id),
+        sections: source.sections,
+        update: (state, fields) => {
+          const current = this.translations.get(id)
+          if (current?.attempt_id !== attempt || !translating(current)) throw new Error('草稿翻译已失效。')
+          if (state === 'ready') {
+            access.check()
+            if (!fields.translation) throw new Error('缺少草稿译文。')
+            this.persist(email, self, version, source.apply(fields.translation), undefined, {
+              attempt, original: source.original,
+            })
+          } else if (state === 'cancelled') {
+            this.translations.delete(id)
+          } else {
+            this.translations.set(id, { attempt_id: attempt, state, error: fields.error })
+          }
+          notify()
+        },
+      })
+    } catch (e) {
+      this.translations.delete(id)
+      throw e
+    }
+    notify()
+    return this.view(email, self)
+  }
+  cancelTranslation(email: string, v: Version, attempt: string, runner: DraftTranslator) {
+    // Save may have committed between the click and the IPC reaching the main process.
+    const current = this.existing(email)
+    if (!current || !translating(this.translations.get(current.draft_id))) return
+    this.version(email, v, attempt)
+    runner.cancelDraft(attempt)
+  }
+  restoreOriginal(email: string, self: string, v: Version) {
+    const d = this.version(email, v)
+    const original = d && this.originals.get(d.draft_id)
+    if (!original) throw new Error('没有可恢复的原文。')
+    return this.write(email, self, v, original)
+  }
+  private version(email: string, v: Version, attempt?: string) {
     const d = this.existing(email)
     if (
       !uuid(v.draft_id) ||
       (d ? d.draft_id !== v.draft_id || d.rev !== v.rev : v.rev !== 0 || this.latest.has(v.draft_id))
     )
       throw new Error('草稿版本已改变，请重新载入后核对。')
+    const translation = this.translations.get(v.draft_id)
+    if (attempt !== undefined) {
+      if (!d || translation?.attempt_id !== attempt || !translating(translation)) throw new Error('草稿翻译已失效。')
+    } else if (translating(translation)) throw new Error('草稿翻译中，请先取消翻译。')
     const a = this.latest.get(v.draft_id)
     if (a?.draftRev === v.rev && a.state !== 'failed') throw new Error('这份草稿正在发送或等待核对。')
     return d
@@ -208,7 +287,17 @@ export class ComposerStore {
     edit: DraftInput,
     attachments?: Draft['attachments'],
   ): ComposerView {
-    const old = this.version(email, v)
+    return this.persist(email, self, v, edit, attachments)
+  }
+  private persist(
+    email: string,
+    self: string,
+    v: Version,
+    edit: DraftInput,
+    attachments?: Draft['attachments'],
+    translation?: { attempt: string; original: DraftInput },
+  ): ComposerView {
+    const old = this.version(email, v, translation?.attempt)
     if (typeof edit.text_body !== 'string' || !['new', 'reply', 'reply_all'].includes(edit.mode))
       throw new Error('无效的草稿。')
     const files = attachments ?? old?.attachments ?? []
@@ -221,6 +310,8 @@ export class ComposerStore {
       if (old) {
         fs.rmSync(this.draftPath(old.contact_id), { force: true })
         this.drafts.delete(old.contact_id)
+        this.originals.delete(old.draft_id)
+        this.translations.delete(old.draft_id)
       }
       return this.view(email, self)
     }
@@ -239,7 +330,11 @@ export class ComposerStore {
       updated_at: new Date().toISOString(),
       attachments: files,
     }
-    save(this.draftPath(draft.contact_id), { v: 1, ...draft })
+    const original = translation?.original ?? (attachments && old ? this.originals.get(old.draft_id) : undefined)
+    save(this.draftPath(draft.contact_id), { v: 1, ...draft, translation_original: original })
+    if (original) this.originals.set(draft.draft_id, original)
+    else this.originals.delete(draft.draft_id)
+    this.translations.delete(draft.draft_id)
     this.drafts.set(draft.contact_id, draft)
     return this.view(email, self)
   }
@@ -356,6 +451,8 @@ export class ComposerStore {
     if (old?.draft_id === a.draft && old.rev === a.draftRev) {
       fs.rmSync(this.draftPath(a.contact), { force: true })
       this.drafts.delete(a.contact)
+      this.originals.delete(a.draft)
+      this.translations.delete(a.draft)
     }
   }
   async send(

@@ -351,7 +351,7 @@ const mailbox = new MailboxService(getWorkspaceRoot, {
       closeViewedSession()
     }
     translations.stop('邮箱已关闭或发生切换')
-  })
+  }, translations)
 
 const siteRuntime = new SiteRuntime(resolveConfiguredNode, getWorkspaceRoot, snapshot => {
   if (snapshot.preview.state !== 'running') clearVerifiedPreviewTargets()

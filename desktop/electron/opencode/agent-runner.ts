@@ -1073,7 +1073,7 @@ export class AgentRunController {
 
   async begin(session: string, request: Begin) {
     if (this.hooks.translations?.owns(session)) return this.hooks.translations.begin(session, request)
-    if (request.task_type === translationSkill) throw new Error('请从邮件气泡发起翻译')
+    if (request.task_type === translationSkill) throw new Error('请从邮件气泡或写信框发起翻译')
     if (this.suggestions.owns(session)) return this.suggestions.begin(session, request)
     if (request.task_type === suggestionSkill) throw new Error('请使用工作区每日建议生成入口')
     if (session !== this.sessionId || !this.dialogueActive || this.abort?.signal.aborted)
@@ -1327,7 +1327,7 @@ export class AgentRunController {
   private async checkTaskEnvironment(request: Begin, hasWebsites?: boolean) {
     if (!this.hooks.preflight) return
     const skill = request.task_type
-    if (skill === translationSkill) throw new Error('请从邮件气泡发起翻译')
+    if (skill === translationSkill) throw new Error('请从邮件气泡或写信框发起翻译')
     if (skill === suggestionSkill) throw new Error('请使用工作区每日建议生成入口')
     if (skill === 'extract-product-profile' && !request.scope.product_id && hasWebsites == null) {
       hasWebsites = !!resolveChatProfileSources(request.parameters.library_sources ?? [], getWorkspaceRoot())

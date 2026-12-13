@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { ComposerStore } from './composer-store'
-import type { QuoteSource } from './compose-types'
+import { isTranslationLanguage, type TranslationLanguage, type QuoteSource } from './compose-types'
 import { key, MAX_CONTACT_REMARK_LENGTH } from './types'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -16,6 +16,7 @@ interface ContactRow {
   address_key: string
   email: string
   pinned?: boolean
+  translation_language?: TranslationLanguage
   display_name?: string
   remark?: string
   company?: string
@@ -144,10 +145,19 @@ export class ImportIndex {
     if (!person || !this.hasConversation(id)) throw new Error('当前账号中没有这个联系人会话。')
     return person
   }
-  private saveContact(person: ContactRow, change: Pick<ContactRow, 'pinned' | 'remark'>) {
+  private saveContact(person: ContactRow, change: Pick<ContactRow, 'pinned' | 'remark' | 'translation_language'>) {
     const next = { ...person, ...change, updated_at: new Date().toISOString(), rev: person.rev + 1 }
     append(path.join(this.dir, 'contacts.jsonl'), next)
     this.contact(next)
+  }
+  translationLanguage(id: string): TranslationLanguage {
+    const language = this.people.get(id)?.translation_language
+    return isTranslationLanguage(language) ? language : 'en'
+  }
+  setTranslationLanguage(email: string, language: TranslationLanguage) {
+    if (!isTranslationLanguage(language)) throw new Error('不支持该目标语言。')
+    const person = this.people.get(this.ensureContact({ email }))!
+    if (person.translation_language !== language) this.saveContact(person, { translation_language: language })
   }
   setPinned(id: string, pinned: boolean) {
     const person = this.conversationContact(id)

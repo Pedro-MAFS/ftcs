@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { OpencodeClient } from '@opencode-ai/sdk/v2'
 import type { Context } from './types'
+import type { TranslationLanguage } from './compose-types'
 import type { MessageRow } from './conversations'
-import type { MailTranslation, TranslationState, TranslationText } from '../../shared/mail-translation'
+import type { MailTranslation, TranslationState, TranslationSection, TranslationText } from '../../shared/mail-translation'
 import { accountDir, read, save, uuid } from './storage'
 import { translatedSections, translationSource } from './translation-source'
 import { TaskLifecycle, type Begin, type Done } from '../tasks/lifecycle'
@@ -20,9 +21,15 @@ export interface TranslationAccess {
   message: (id: string) => Pick<MessageRow, 'subject' | 'text_body' | 'html_body'>
   check: () => void
 }
-type Job = {
-  access: TranslationAccess; message: string; file: string; record: MailTranslation
+export type DraftAccess = Omit<TranslationAccess, 'message'>
+interface DraftTask {
+  language: TranslationLanguage
+  sections: TranslationSection[]
+  update: (state: TranslationState, fields: Pick<MailTranslation, 'translation' | 'error'>) => void
 }
+type Job =
+  | { access: TranslationAccess; message: string; file: string; record: MailTranslation; draft?: never }
+  | { access: DraftAccess; draft: DraftTask; file: string; record: Pick<MailTranslation, 'attempt_id' | 'state'> }
 type Run = Job & { client: OpencodeClient; abort: AbortController; begin: Begin; session?: string; stopping?: Promise<unknown> }
 function active(state: TranslationState) { return state === 'queued' || state === 'running' }
 
@@ -53,6 +60,11 @@ export class MailTranslationRunner {
   }
 
   private write(job: Job, state: TranslationState, fields: Partial<MailTranslation> = {}) {
+    if (job.draft) {
+      job.draft.update(state, fields)
+      job.record.state = state
+      return
+    }
     const record = { ...job.record, ...fields, state, updated_at: new Date().toISOString() }
     save(job.file, record)
     job.record = record
@@ -96,6 +108,19 @@ export class MailTranslationRunner {
     return record
   }
 
+  requestDraft(access: DraftAccess, attempt: string, draft: DraftTask) {
+    access.check()
+    const file = 'draft:' + attempt
+    this.queue.set(file, { access, draft, file, record: { state: 'queued', attempt_id: attempt } })
+    this.wake()
+  }
+
+  cancelDraft(attempt: string) {
+    const key = 'draft:' + attempt
+    const job = this.queue.get(key) ?? (this.run?.file === key ? this.run : undefined)
+    if (job?.draft && active(job.record.state)) this.stopJob(job, 'cancelled', '用户已取消')
+  }
+
   cancel(access: TranslationAccess, id: string, attempt: string) {
     access.check()
     const file = this.file(access.context, access.account, id)
@@ -108,7 +133,7 @@ export class MailTranslationRunner {
     const run = this.run
     if (this.queue.get(job.file) === job) this.queue.delete(job.file)
     try {
-      if (active(job.record.state) && fs.existsSync(job.file) && read<MailTranslation>(job.file).attempt_id === job.record.attempt_id)
+      if (active(job.record.state) && (job.draft || (fs.existsSync(job.file) && read<MailTranslation>(job.file).attempt_id === job.record.attempt_id)))
         this.write(job, state, { error: reason })
     } finally {
       if (run && job === run) {
@@ -134,7 +159,7 @@ export class MailTranslationRunner {
     try { job.access.check(); reason = serviceError() } catch (e) { reason = (e as Error).message }
     if (reason) {
       this.queue.delete(job.file)
-      if (fs.existsSync(job.file)) this.write(job, 'failed', { error: reason })
+      if (job.draft || fs.existsSync(job.file)) this.write(job, 'failed', { error: reason })
       this.wake()
       return
     }
@@ -161,6 +186,7 @@ export class MailTranslationRunner {
   }
 
   private source(run: Run) {
+    if (run.draft) return run.draft.sections
     const source = translationSource(run.access.message(run.message))
     if (source.hash !== run.record.source_hash) {
       this.stopJob(run, 'interrupted', '邮件原文已更新，请重新翻译')
@@ -176,7 +202,7 @@ export class MailTranslationRunner {
       this.owner(session)
       const sections = this.source(run)
       this.write(run, 'running')
-      return { target_language: 'zh-CN', sections }
+      return { target_language: run.draft?.language ?? 'zh-CN', sections }
     }, run.record.attempt_id)
   }
 
@@ -213,17 +239,17 @@ export class MailTranslationRunner {
     try {
       const directory = run.access.context.root
       const opts = { signal: run.abort.signal }
-      const created = await run.client.session.create({ directory, title: '邮件翻译', permission: [
+      const created = await run.client.session.create({ directory, title: run.draft ? '草稿翻译' : '邮件翻译', permission: [
         { permission: '*', pattern: '*', action: 'deny' },
         ...tools.map(permission => ({ permission, pattern: permission === 'skill' ? translationSkill : '*', action: 'allow' as const })),
       ] }, opts)
       if (!created.data?.id) throw new Error('无法创建翻译会话')
       run.session = created.data.id
       this.owner(run.session)
-      this.write(run, run.record.state, { session_id: run.session })
+      if (!run.draft) this.write(run, run.record.state, { session_id: run.session })
       const reply = await run.client.session.prompt({ sessionID: run.session, directory, parts: [{ type: 'text',
         text: '加载 Skill translate-mail-message，调用 lead-store.task_begin，参数为 ' + JSON.stringify(run.begin) +
-          '。按 Skill 翻译 prepared.sections，通过 mail_translation_save 保存后 task_done。' }] }, opts)
+          '。按 Skill 将 prepared.sections 译为 prepared.target_language 指定的语言，通过 mail_translation_save 保存后 task_done。' }] }, opts)
       if (reply.error || reply.data?.info.error) throw new Error('翻译执行失败，请检查模型通道后重试')
     } catch (e) {
       state = 'failed'
