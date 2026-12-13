@@ -17,6 +17,17 @@ const manifest: SourcesManifest = {
 }
 
 describe('mergeSourceInputs', () => {
+  it('matches a bookmarked homepage and preserves distinct inner pages', () => {
+    const url = 'https://www.lvsenwpc.com'
+    const homepage = { type: 'website', url: url + '/', note: '公司简介', crawled_at: manifest.created_at }
+    const pages = ['/catalog', '/catalog/', '/catalog?id=1', '/catalog?id=2', '/catalog#details']
+      .map(path => ({ type: 'website', url: url + path }))
+    const merged = mergeSourceInputs([homepage, ...pages, pages[0]], {
+      source_inputs: [{ type: 'website', url }, { type: 'website', url: 'https://WWW.LVSENWPC.COM:443/' }],
+    })
+    assert.deepEqual(merged, [homepage, ...pages])
+  })
+
   it('fills missing sources without treating bookmark selection as a website crawl', () => {
     const merged = mergeSourceInputs([], manifest)
     assert.deepEqual(merged, [

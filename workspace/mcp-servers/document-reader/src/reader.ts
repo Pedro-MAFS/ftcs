@@ -7,7 +7,7 @@ import type { OfficeTrace } from './office-diagnostics.js'
 import { withReadSlot } from './read-queue.js'
 import type { RenderJob, Rendered } from './render.js'
 import type { Document } from './parse.js'
-import { queryDocument, type Operation, type Query } from './query.js'
+import { prepareQuery, queryDocument, type Operation, type Query } from './query.js'
 
 export type Grant = {
   file: string
@@ -132,11 +132,14 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
     const info = name === 'document_info'
     trace.stage = 'cli_check'
     const parser = pdf ? 'docutext-1.2.1' : [grant.officeCli, (await stat(grant.officeCli!)).mtimeMs]
-    const key = JSON.stringify([grant.temporary ? grant.session : '', digest, format, parser, pdf && [args.start, args.end, info]])
+    trace.stage = 'query'
+    const request = prepareQuery(name, args, JSON.stringify([grant.session, grant.stamp, digest, format, parser]))
+    const { start, end } = request.scope
+    const key = JSON.stringify([grant.temporary ? grant.session : '', digest, format, parser, pdf && [start, end, info]])
     let doc = cache.get(key)?.doc
     if (!doc) {
       const job: ParseJob = pdf
-        ? { format, bytes, start: args.start, end: args.end, info }
+        ? { format, bytes, start, end, info }
         : await officeJob(format, bytes, grant.officeCli!, signal, trace)
       trace.stage = 'parse'
       doc = await parse(job, signal)
@@ -144,7 +147,7 @@ export async function readDocument(grant: Grant, name: Operation, args: Query, s
       if (!doc.blocks.some(b => b.issue === '本页解析失败')) remember(key, doc)
     }
     trace.stage = 'query'
-    const response = queryDocument(doc, name, args, key)
+    const response = queryDocument(doc, request)
     const unit = format === 'xlsx' ? 'range' : format === 'pptx' ? 'slide' : 'page'
     return {
       hasText: response.hasText, image: undefined, hasImage: false,

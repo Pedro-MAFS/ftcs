@@ -22,12 +22,14 @@ import { isLegacyOfficeFile, legacyOfficeHint } from '../library/library-office'
 import type { ChatReferenceView } from '../../types/electron'
 import { filterMentionCandidates, findMentionQuery, listMentionCandidates, replaceMentionQuery, type MentionCandidate, type MentionQuery } from './composer-references'
 import {
+  copySessionProductId,
   createCopySessionController,
   writeClipboardText,
 } from './copy-agent-session'
 
 const {
   activeProductId,
+  latestTask,
   agentSkill,
   agentMeta,
   agentTimeline,
@@ -177,7 +179,7 @@ function onCopySession(): void {
     skill: agentSkill.value,
     status: agentStatus.value,
     awaiting: awaitingUserReply.value,
-    productId: activeProductId.value,
+    productId: copySessionProductId(latestTask.value, agentTimeline.value, activeProductId.value),
   }
   if (source) void copySession.copy({ ...source, copiedAt: new Date() })
 }

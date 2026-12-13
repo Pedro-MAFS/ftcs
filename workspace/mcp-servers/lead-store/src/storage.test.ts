@@ -127,6 +127,24 @@ test("profile source timestamps come from the server and survive edits and reord
   }
 });
 
+test("saving equivalent homepage URLs keeps a single citation and its first timestamp", () => {
+  const root = createTempProject();
+  try {
+    const site = { type: "website" as const, url: "https://www.lvsenwpc.com" };
+    const cited = { ...site, url: site.url + "/", note: "首页" };
+    const first = saveProfile(root, { source_inputs: [site, cited] }, "p").profile;
+    assert.equal(first.source_inputs.length, 1);
+    assert.equal(first.source_inputs[0].note, "首页");
+    const original = "2020-01-02T00:00:00.000Z";
+    first.source_inputs[0].crawled_at = original;
+    writeFileSync(join(root, "data/products/p/profile.json"), JSON.stringify(first), "utf8");
+    const next = saveProfile(root, { source_inputs: [cited] }, "p").profile;
+    assert.deepEqual(next.source_inputs, [{ ...cited, crawled_at: original }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("listProfiles reads data/products and skips _example", () => {
   const root = createTempProject();
 

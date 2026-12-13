@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import type { Block, Document } from './parse.js'
 
 export type Operation = 'document_info' | 'document_search' | 'document_read' | 'document_render'
@@ -63,25 +63,48 @@ function outline(doc: Document): Block[] {
     .map(b => ({ ...b, text: b.text.slice(0, 100) }))
 }
 
-// Cursors are bound to the source version, operation and range. Offset is inside
-// the current block, so one very long page can never hide later content.
-export function queryDocument(doc: Document, name: Operation, args: Query, version: string) {
+const cursorKey = randomBytes(32)
+const scopeFields = ['start', 'end', 'sheet', 'range', 'query'] as const
+
+function invalidCursor(): never {
+  throw new Error('cursor 无效、已过期或文件与查询条件已变化。请移除 cursor，按原始条件重新读取。')
+}
+
+// Authenticate the compact scope and exact position before using them, including
+// before selecting PDF pages. Each call still requires a fresh desktop grant.
+export function prepareQuery(name: Operation, args: Query, version: string) {
   const { cursor, ...scope } = args
-  const key = createHash('sha256').update(JSON.stringify([version, name, scope])).digest('hex').slice(0, 16)
+  const sign = (payload: string) => createHmac('sha256', cursorKey)
+    .update(JSON.stringify([version, name, args.file_path, payload])).digest('base64url').slice(0, 22)
+  let index = 0, offset = 0
+  if (cursor !== undefined) {
+    const parts = cursor.split('.')
+    if (parts.length !== 2 || sign(parts[0]) !== parts[1]) invalidCursor()
+    const [position, within, ...values] = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'))
+    index = position
+    offset = within
+    for (const [i, field] of scopeFields.entries()) {
+      if (scope[field] !== undefined && scope[field] !== values[i]) invalidCursor()
+      if (values[i] !== null) Object.assign(scope, { [field]: values[i] })
+    }
+  }
+  if (name === 'document_search' && !scope.query) throw new Error('首次搜索请提供 query。')
+  function nextCursor(i: number, offset: number) {
+    const payload = Buffer.from(JSON.stringify([i, offset, ...scopeFields.map(field => scope[field])])).toString('base64url')
+    return payload + '.' + sign(payload)
+  }
+  return { name, scope, index, offset, nextCursor }
+}
+
+export function queryDocument(doc: Document, request: ReturnType<typeof prepareQuery>) {
+  const { name, scope, nextCursor } = request
   const info = name === 'document_info'
-  const blocks = info ? outline(doc) : select(doc, args)
-  const query = name === 'document_search' ? args.query : undefined
+  const blocks = info ? outline(doc) : select(doc, scope)
+  const query = name === 'document_search' ? scope.query : undefined
   const pattern = query ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig') : null
   const entries: Block[] = []
-  let i = 0, offset = 0
-  if (cursor) {
-    const parts = cursor.split(':')
-    i = Number(parts[1])
-    offset = Number(parts[2])
-    if (parts[0] !== key || parts.length !== 3 || !Number.isSafeInteger(i) || i < 0 || i >= blocks.length ||
-        !Number.isSafeInteger(offset) || offset < 0 || offset > blocks[i].text.length)
-      throw new Error('文件或查询范围已变化，请移除 cursor 重新读取。')
-  }
+  let { index: i, offset } = request
+  if ((i || offset) && (!blocks[i] || offset >= blocks[i].text.length && offset > 0)) invalidCursor()
   const from = i
   let budget = 12000
   let hasText = false
@@ -110,7 +133,7 @@ export function queryDocument(doc: Document, name: Operation, args: Query, versi
     offset = nextOffset
     if (!offset) i++
   }
-  const next_cursor = i < blocks.length ? `${key}:${i}:${offset}` : null
+  const next_cursor = i < blocks.length ? nextCursor(i, offset) : null
   return {
     hasText,
     result: {

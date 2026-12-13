@@ -17,6 +17,34 @@ function slashPath(value: unknown): string {
   return String(value ?? '').replace(/\\/g, '/')
 }
 
+// Compare normalized origins, retaining the original spelling for display.
+// A slash on a non-root path, query string or fragment may identify another page.
+export function websiteKey(value: unknown): string {
+  const raw = String(value ?? '').trim()
+  try {
+    const url = new URL(raw)
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.href
+  } catch { /* Leave legacy non-URLs comparable by their original text. */ }
+  return raw
+}
+
+export function dedupeWebsites<T extends Record<string, unknown>>(sources: T[]): T[] {
+  const positions = new Map<string, number>()
+  const result: T[] = []
+  for (const source of sources) {
+    const key = source.type === 'website' && websiteKey(source.url)
+    const index = key ? positions.get(key) : undefined
+    if (index === undefined) {
+      if (key) positions.set(key, result.length)
+      result.push(source)
+    } else {
+      // Keep the first URL and fill missing metadata from later citations.
+      result[index] = { ...source, ...result[index] }
+    }
+  }
+  return result
+}
+
 // source_inputs.library_path always identifies the original selected file.
 export function inputsPathFor(manifest: SourcesManifest, libraryPath: string): string {
   return `data/products/${manifest.product_id || 'unknown'}/inputs/${slashPath(libraryPath)}`
@@ -43,7 +71,7 @@ export function mergeSourceInputs(
   documentsRead?: ReadonlySet<string>,
 ): Record<string, unknown>[] {
   const existing = Array.isArray(profileSourceInputs)
-    ? profileSourceInputs.filter(isRecord)
+    ? dedupeWebsites(profileSourceInputs.filter(isRecord))
     : []
   if (existing.some((item) => item.type === 'manual')) return existing
 
@@ -61,16 +89,17 @@ export function mergeSourceInputs(
   for (const item of sources) {
     if (item.type !== 'website') continue
     const url = String(item.url ?? '').trim()
-    if (!url || seenUrls.has(url)) continue
-    seenUrls.add(url)
-    const prev = existing.find((row) => row.type === 'website' && String(row.url ?? '') === url)
+    const key = websiteKey(url)
+    if (!key || seenUrls.has(key)) continue
+    seenUrls.add(key)
+    const prev = existing.find((row) => row.type === 'website' && websiteKey(row.url) === key)
     // Selecting a bookmark alone does not establish that its page was read.
     requiredWebsites.push(prev ? { ...prev } : { type: 'website', url })
   }
 
   const extraWebsites = existing.filter((row) => {
     if (row.type !== 'website') return false
-    const url = String(row.url ?? '').trim()
+    const url = websiteKey(row.url)
     return Boolean(url) && !seenUrls.has(url)
   })
 

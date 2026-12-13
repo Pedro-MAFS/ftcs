@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { mergeSourceInputs, type SourcesManifest } from "./profile-sources.js";
+import { dedupeWebsites, mergeSourceInputs, websiteKey, type SourcesManifest } from "./profile-sources.js";
 import { dirname, join } from "node:path";
 import type { ProductProfile, ProductProfileInput } from "./profile-types.js";
 import { ProductProfileSchema, SourceInputWriteSchema } from "./profile-types.js";
@@ -108,7 +108,7 @@ function fileImportTimes(root: string, productId: string, now: string) {
 }
 
 function sourceKey(source: ProductProfile["source_inputs"][number]) {
-  if (source.type === "website") return "website:" + source.url?.trim();
+  if (source.type === "website") return "website:" + websiteKey(source.url);
   if (source.type === "file") return "file:" + source.path?.replaceAll("\\", "/");
   return source.type + ":" + (source.path ?? source.url ?? source.note);
 }
@@ -120,13 +120,13 @@ function stampSources(
   existing: ProductProfile | null,
   now: string
 ): ProductProfile["source_inputs"] {
-  const previous = existing?.source_inputs ?? [];
+  const previous = dedupeWebsites(existing?.source_inputs ?? []);
   if (!input.source_inputs) return previous;
   const bySource = new Map(previous.map(s => [sourceKey(s), s]));
   const imports = input.source_inputs.some(s => s.type === "file") ? fileImportTimes(root, productId, now) : undefined;
   // A source cannot have been recorded after the profile containing it.
   const lastSave = validTime(existing?.updated_at, now) ?? now;
-  return input.source_inputs.map(raw => {
+  return dedupeWebsites(input.source_inputs).map(raw => {
     const source = SourceInputWriteSchema.parse(raw);
     const old = bySource.get(sourceKey(source));
     if (source.type === "website") {
