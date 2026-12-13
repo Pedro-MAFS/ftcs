@@ -23,7 +23,7 @@ const skip = names.every((n) => fs.existsSync(binary(n)))
   : 'Build lead-store, search-api and places-api first'
 
 test(
-  'built stdio servers, host hook and desktop runner bind a frozen plan, cached searches and lead receipts',
+  'built servers and desktop track first and skipped hits across keyword versions and re-expansion',
   { skip, timeout: 20000 },
   async (t) => {
     const { AgentRunController } = await import('../opencode/agent-runner')
@@ -164,41 +164,31 @@ test(
       dimension: 'buyer',
       priority: 'high',
     }
+    const dimensions = { buyer: [], product: [], geo: [], scenario: [], competitor: [] }
     const saved = await store('keywords_save', {
       product_id: 'p',
-      expansion: {
-        dimensions: { buyer: [], product: [], geo: [], scenario: [], competitor: [] },
-        search_queries: [word],
-      },
+      expansion: { dimensions, search_queries: [word] },
     })
     await done(expansion.task_id)
     const discover = await begin('discover-leads-r3')
     const current = loadKeywords(root, 'p')!
-    saveManual(root, 'p', {
+    const edited = saveManual(root, 'p', {
       baseVersion: current.version_id!,
       pendingIds: [],
-      search_queries: [{ ...current.search_queries[0], query: 'Hamburg' }],
+      search_queries: [{ ...current.search_queries[0], query: 'Holzfachhandel München' }],
     })
     const plan = await store('keywords_get', { product_id: 'p' })
     assert.equal(plan.search_queries[0].query, query)
     const { run_id } = await store('exploration_start', { product_id: 'p', rounds: ['R3'] })
     const query_id = 'q_001'
-    writeSearchCache(root, query, 'de', 'DE', 10, 'custom', [
-      {
-        placeId: 'munich',
-        displayName: 'Holz',
-        formattedAddress: 'München',
-        types: ['store'],
-      },
-    ])
+    async function search(textQuery: string) {
+      writeSearchCache(root, textQuery, 'de', 'DE', 10, 'custom', [
+        { placeId: 'munich', displayName: 'Holz', formattedAddress: 'München', types: ['store'] },
+      ])
+      await places('places_text_search', { textQuery, query_id, languageCode: 'de', regionCode: 'DE', pageSize: 10 })
+    }
+    await search(query)
     writeCache(root, 'supplement', 'de', 5, 'tavily', [])
-    await places('places_text_search', {
-      textQuery: query,
-      query_id,
-      languageCode: 'de',
-      regionCode: 'DE',
-      pageSize: 10,
-    })
     await web('search_web', {
       query: 'supplement',
       query_id,
@@ -229,15 +219,16 @@ test(
     )
     const receipt = await store('lead_append_raw', { product_id: 'p', round: 'R3', lead })
     assert.equal(receipt.first_discovery, true)
-    await store('exploration_update', {
-      product_id: 'p',
-      run_id,
-      queries_executed: 1,
-      leads_found: 1,
-      query_progress: { query_id, state: 'complete' },
-    })
-    await store('exploration_finish', { product_id: 'p', run_id, status: 'completed' })
-    await done(discover.task_id, run_id)
+    async function finishRun(task: string, run_id: string, leads_found: number) {
+      await store('exploration_update', {
+        product_id: 'p', run_id, queries_executed: 1, leads_found,
+        query_progress: { query_id, state: 'complete' },
+      })
+      const result = await store('exploration_finish', { product_id: 'p', run_id, status: 'completed' })
+      assert.equal(result.run.leads_found, leads_found)
+      await done(task, run_id)
+    }
+    await finishRun(discover.task_id, run_id, 1)
     const review = reviewRun(root, 'p', run_id)
     assert.equal(review.warning, undefined)
     assert.equal(review.version, saved.version_id)
@@ -252,5 +243,40 @@ test(
     assert.equal(review.rows[0].status, '筛选完成')
     assert.equal(review.rows[0].companies[0].kind, 'new')
     assert.equal(review.rows[0].companies[0].name, 'Holz')
+
+    const scoring = await begin('score-and-dedupe')
+    await store('leads_score_and_dedupe', { product_id: 'p' })
+    await done(scoring.task_id)
+
+    // Same query ID in the edited version, same company. Only the journal records this hit.
+    const second = await begin('discover-leads-r3')
+    const [editedWord] = (await store('keywords_get', { product_id: 'p' })).search_queries
+    assert.equal(editedWord.id, query_id)
+    const next = await store('exploration_start', { product_id: 'p', rounds: ['R3'] })
+    await search(editedWord.query)
+    const skip = await store('lead_append_raw', {
+      product_id: 'p', round: 'R3', lead: { ...lead, run_id: next.run_id },
+    })
+    assert.equal(skip.skipped, true)
+    assert.equal(skip.matched_lead_id, receipt.lead_id)
+    await finishRun(second.task_id, next.run_id, 0)
+
+    const reexpand = await begin('expand-keywords')
+    const nextWord = { ...word, query: 'Terrassenbau München', buyer_type: '施工商' }
+    const updated = await store('keywords_save', {
+      product_id: 'p', expansion: { dimensions, search_queries: [nextWord] },
+    })
+    await done(reexpand.task_id)
+    assert.equal(updated.retained_manual, 1)
+    assert.deepEqual(loadKeywords(root, 'p')!.search_queries.map(q => q.query), [editedWord.query, nextWord.query])
+    const original = reviewRun(root, 'p', run_id).rows[0]
+    assert.equal(original.word?.query, query)
+    assert.equal(original.companies[0].kind, 'new')
+    const repeat = reviewRun(root, 'p', next.run_id)
+    assert.equal(repeat.version, edited.version_id)
+    assert.equal(repeat.rows[0].word?.query, 'Holzfachhandel München')
+    assert.deepEqual(repeat.rows[0].companies.map(c => [c.action, c.kind, c.id]), [
+      ['skipped', 'repeat', receipt.lead_id],
+    ])
   },
 )
