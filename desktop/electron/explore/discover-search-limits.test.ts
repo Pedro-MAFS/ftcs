@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import {
   formatDiscoverPlacesLimits,
@@ -28,7 +29,7 @@ describe('formatDiscoverSearchLimits', () => {
 })
 
 describe('formatDiscoverPlacesLimits', () => {
-  it('三档 places_result_limit 为 10 / 20 / 40，详情按实际返回的 3/4', () => {
+  it('三档 places_result_limit 为 10 / 20 / 40，直接用搜索结果 websiteUri 且不再调用 place_details', () => {
     const expected = { low: 10, medium: 20, high: 40 } as const
     for (const intensity of ['low', 'medium', 'high'] as const) {
       const placesResultLimit = getExploreIntensityLimitsFor(intensity).placesResultLimit
@@ -38,10 +39,33 @@ describe('formatDiscoverPlacesLimits', () => {
       assert.match(text, new RegExp(`places_result_limit：${placesResultLimit}`))
       assert.match(text, /pageSize/)
       assert.match(text, /不要自己翻页或使用 nextPageToken/)
-      assert.match(text, /floor\(本次 Places 实际返回条数 × 0\.75\)/)
-      assert.match(text, /先过滤，再按原顺序取到该上限/)
+      assert.match(text, /websiteUri/)
+      assert.match(text, /不要为了官网调用 place_details/)
+      assert.match(text, /Tavily search_web 补官网/)
       assert.match(text, /不设每词、每轮次数上限/)
+      assert.doesNotMatch(text, /Place Details 上限/)
+      assert.doesNotMatch(text, /不要写死 15/)
       assert.doesNotMatch(text, /每词最多 2/)
     }
+  })
+
+  it('R3 任务指令与 Skill 都不再为了官网调用 place_details', () => {
+    const runner = readFileSync(
+      new URL('../opencode/agent-runner.ts', import.meta.url),
+      'utf8',
+    )
+    const r3Start = runner.indexOf('function buildDiscoverLeadsR3Prompt(')
+    const r3End = runner.indexOf('function buildDiscoverLeadsR2Prompt(')
+    const r3Prompt = runner.slice(r3Start, r3End)
+    assert.match(r3Prompt, /websiteUri/)
+    assert.match(r3Prompt, /不要为了官网调用 place_details/)
+    assert.doesNotMatch(r3Prompt, /过滤后 place_details 不超过/)
+
+    const skill = readFileSync(
+      new URL('../../../workspace/skills/discover-leads-r3/SKILL.md', import.meta.url),
+      'utf8',
+    )
+    assert.match(skill, /不再为了官网调用 `place_details`/)
+    assert.doesNotMatch(skill, /places-api\.place_details\(/)
   })
 })

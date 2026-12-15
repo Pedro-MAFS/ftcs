@@ -15,9 +15,22 @@ import {
 } from "./custom.js";
 import { textSearchPageSizeSchema } from "./types.js";
 
-test("TEXT_SEARCH_FIELD_MASK excludes websiteUri", () => {
-  assert.equal(TEXT_SEARCH_FIELD_MASK.includes("websiteUri"), false);
-  assert.ok(TEXT_SEARCH_FIELD_MASK.includes("places.id"));
+test("TEXT_SEARCH_FIELD_MASK includes websiteUri and excludes phone/rating/hours/reviews", () => {
+  assert.equal(
+    TEXT_SEARCH_FIELD_MASK,
+    "places.id,places.displayName,places.formattedAddress,places.types,places.businessStatus,places.websiteUri",
+  );
+  for (const forbidden of [
+    "nationalPhoneNumber",
+    "internationalPhoneNumber",
+    "rating",
+    "userRatingCount",
+    "regularOpeningHours",
+    "currentOpeningHours",
+    "reviews",
+  ]) {
+    assert.equal(TEXT_SEARCH_FIELD_MASK.includes(forbidden), false);
+  }
 });
 
 test("PLACE_DETAILS_FIELD_MASK includes websiteUri", () => {
@@ -30,7 +43,7 @@ test("normalizePlaceId strips places/ prefix", () => {
   assert.equal(normalizePlaceId("ChIJabc"), "ChIJabc");
 });
 
-test("mapTextSearchPlaces parses displayName.text and normalizes id", () => {
+test("mapTextSearchPlaces parses displayName.text, normalizes id, and maps optional websiteUri", () => {
   const places = mapTextSearchPlaces(
     {
       places: [
@@ -40,16 +53,27 @@ test("mapTextSearchPlaces parses displayName.text and normalizes id", () => {
           formattedAddress: "München, Germany",
           types: ["store", "point_of_interest"],
           businessStatus: "OPERATIONAL",
+          websiteUri: "  https://example.de/  ",
+        },
+        {
+          id: "places/ChIJnoweb",
+          displayName: { text: "No Website Shop", languageCode: "de" },
+          formattedAddress: "Berlin, Germany",
+          types: ["store"],
+          websiteUri: "   ",
         },
       ],
     },
     "de",
   );
 
-  assert.equal(places.length, 1);
+  assert.equal(places.length, 2);
   assert.equal(places[0]?.placeId, "ChIJtest");
   assert.equal(places[0]?.displayName, "Example GmbH");
   assert.deepEqual(places[0]?.types, ["store", "point_of_interest"]);
+  assert.equal(places[0]?.websiteUri, "https://example.de/");
+  assert.equal(places[1]?.placeId, "ChIJnoweb");
+  assert.equal(places[1]?.websiteUri, undefined);
 });
 
 test("mapPlaceDetails handles missing websiteUri", () => {
@@ -131,18 +155,21 @@ interface CapturedSearch {
   fieldMask: string;
 }
 
-function placePayload(id: string) {
+function placePayload(id: string, websiteUri?: string) {
   return {
     id: `places/${id}`,
     displayName: { text: id },
     formattedAddress: "Addr",
     types: ["store"],
+    ...(websiteUri ? { websiteUri } : {}),
   };
 }
 
 function placesPage(ids: string[], nextPageToken?: string) {
   return {
-    places: ids.map(placePayload),
+    places: ids.map((id, index) =>
+      placePayload(id, index % 2 === 0 ? `https://${id}.example.com/` : undefined),
+    ),
     ...(nextPageToken ? { nextPageToken } : {}),
   };
 }
@@ -179,6 +206,8 @@ test("textSearchUpTo pageSize 20 is a single request without nextPageToken mask"
   assert.equal(calls[0]?.body.textQuery, "flooring");
   assert.equal(calls[0]?.fieldMask, TEXT_SEARCH_FIELD_MASK);
   assert.equal(places.length, 20);
+  assert.equal(places[0]?.websiteUri, "https://p1.example.com/");
+  assert.equal(places[1]?.websiteUri, undefined);
   assert.equal(JSON.stringify(places).includes("nextPageToken"), false);
 });
 
@@ -215,7 +244,7 @@ test("textSearchUpTo pageSize 40 merges two pages and hides the token", async ()
   for (const call of calls) {
     assert.equal(call.fieldMask, TEXT_SEARCH_PAGINATED_FIELD_MASK);
     assert.equal(call.fieldMask.includes("nextPageToken"), true);
-    assert.equal(call.fieldMask.includes("websiteUri"), false);
+    assert.equal(call.fieldMask.includes("places.websiteUri"), true);
   }
   assert.equal(places.length, 40);
   assert.equal(places[0]?.placeId, "a1");

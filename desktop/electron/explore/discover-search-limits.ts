@@ -14,7 +14,7 @@ export function formatDiscoverSearchLimits(
   ].join('\n')
 }
 
-/** R3 任务指令里的 Places 条数与详情上限。数字只来自调用方传入的 placesResultLimit。 */
+/** R3 任务指令里的 Places 条数与官网处理规则。数字只来自调用方传入的 placesResultLimit。 */
 export function formatDiscoverPlacesLimits(
   placesResultLimit: number,
   intensity: ExploreIntensity,
@@ -24,7 +24,8 @@ export function formatDiscoverPlacesLimits(
     `places_result_limit：${placesResultLimit}`,
     '- places_text_search 的 pageSize（「要多少条」）必须用此值；不要写死 20',
     '- 不要自己翻页或使用 nextPageToken（MCP 已处理）',
-    '- Place Details 上限 = floor(本次 Places 实际返回条数 × 0.75)；先过滤，再按原顺序取到该上限；不要写死 15',
+    '- places_text_search 返回结果已带可选 websiteUri；先过滤，再直接用该 websiteUri 决定是否打开官网，不要为了官网调用 place_details',
+    '- 无 websiteUri 或无效时走 Tavily search_web 补官网（每词上限见上文补官网规则）',
     '- 官网 chrome 打开：不设每词、每轮次数上限（已解析出的公司官网都打开并判断）',
   ].join('\n')
 }

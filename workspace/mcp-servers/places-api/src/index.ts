@@ -90,7 +90,7 @@ function providerGate():
 
 server.tool(
   "places_text_search",
-  "Google Places Text Search (Pro FieldMask). Returns local merchants for R3 map discovery. Requires GOOGLE_PLACES_API_KEY.",
+  "Google Places Text Search (Enterprise FieldMask, includes websiteUri). Returns local merchants for R3 map discovery. Requires GOOGLE_PLACES_API_KEY.",
   {
     ...traceParams,
     textQuery: z.string().describe("Natural language query: city/region + category (R3 keyword)"),
@@ -170,7 +170,7 @@ server.tool(
 
 server.tool(
   "place_details",
-  "Google Place Details (Enterprise FieldMask) for a single placeId — includes websiteUri when available.",
+  "Google Place Details (Enterprise FieldMask) for a single placeId — includes websiteUri when available. R3 map discovery already receives websiteUri from places_text_search and does not need this tool for websites.",
   {
     ...traceParams,
     placeId: z.string().describe("Place ID from places_text_search"),
