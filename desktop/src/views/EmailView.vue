@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { Snapshot } from '../../electron/mailbox/types'
 import { reviewAddresses, type OutreachResult } from '../../electron/mailbox/outreach-types'
@@ -9,6 +9,7 @@ import { SECTION_META } from '../types/workspace'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useMainViewTabs } from '../composables/useMainViewTabs'
 import { showToast } from '../composables/useToast'
+import { resolveHorizontalWheelDelta } from '../utils/horizontal-wheel'
 import Icon from '../components/shared/Icon.vue'
 import ConfirmDialog from '../components/shared/ConfirmDialog.vue'
 import type {
@@ -58,7 +59,34 @@ const snapshot = ref<EmailDraftsSnapshotDto | null>(null)
 const selectedId = ref('')
 const selectedRecipientKey = ref('company')
 const recipientPool = ref<EmailRecipientPoolItemDto[]>([])
+const recipientChipsRef = ref<HTMLElement | null>(null)
 const slotDetail = ref<EmailDraftSlotDetailDto | null>(null)
+
+function onRecipientChipsWheel(e: WheelEvent): void {
+  const el = e.currentTarget as HTMLElement | null
+  if (!el) return
+  const delta = resolveHorizontalWheelDelta({
+    deltaX: e.deltaX,
+    deltaY: e.deltaY,
+    deltaMode: e.deltaMode,
+    ctrlKey: e.ctrlKey,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  })
+  if (delta === null) return
+  e.preventDefault()
+  el.scrollLeft += delta
+}
+
+watch(
+  [selectedRecipientKey, () => recipientPool.value.length],
+  () => {
+    void nextTick(() => {
+      const active = recipientChipsRef.value?.querySelector<HTMLElement>('.recipient-chip.is-active')
+      active?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+  },
+)
 
 const editLeadId = ref('')
 const editRecipientKey = ref('')
@@ -1161,7 +1189,13 @@ onMounted(() => {
       </aside>
 
       <div v-if="selected" class="email-preview">
-        <div class="recipient-chips" role="tablist" aria-label="收件人">
+        <div
+          ref="recipientChipsRef"
+          class="recipient-chips"
+          role="tablist"
+          aria-label="收件人"
+          @wheel="onRecipientChipsWheel"
+        >
           <button
             v-for="item in recipientPool"
             :key="item.recipientKey"
@@ -1187,9 +1221,10 @@ onMounted(() => {
           </button>
         </div>
 
-        <p v-if="stylePromptPreview" class="email-preview__style muted">
-          生成时风格：{{ stylePromptPreview }}
-        </p>
+        <div class="email-preview__content">
+          <p v-if="stylePromptPreview" class="email-preview__style muted">
+            生成时风格：{{ stylePromptPreview }}
+          </p>
 
         <template v-if="hasSlotDraft">
           <p v-if="otherAccount" role="status">此发送记录属于原邮箱，请重新连接原邮箱查看。</p>
@@ -1329,20 +1364,21 @@ onMounted(() => {
           </section>
         </template>
 
-        <div v-else class="email-preview__slot-empty">
-          <p class="email-preview__slot-empty-title">
-            {{ slotLoading ? '加载中…' : '该收件人尚无开发信' }}
-          </p>
-          <p v-if="!slotLoading" class="muted">{{ emptyStateHint }}</p>
-          <button
-            v-if="!slotLoading"
-            type="button"
-            class="btn-primary"
-            :disabled="!canSlotDraft"
-            @click="onSlotDraftClick"
-          >
-            为该收件人起草
-          </button>
+          <div v-else class="email-preview__slot-empty">
+            <p class="email-preview__slot-empty-title">
+              {{ slotLoading ? '加载中…' : '该收件人尚无开发信' }}
+            </p>
+            <p v-if="!slotLoading" class="muted">{{ emptyStateHint }}</p>
+            <button
+              v-if="!slotLoading"
+              type="button"
+              class="btn-primary"
+              :disabled="!canSlotDraft"
+              @click="onSlotDraftClick"
+            >
+              为该收件人起草
+            </button>
+          </div>
         </div>
       </div>
 

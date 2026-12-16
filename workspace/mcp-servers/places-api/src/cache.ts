@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { TEXT_SEARCH_FIELD_MASK } from "./field-masks.js";
 import type { PlaceDetailsResponse, PlaceSummary } from "./types.js";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -10,6 +11,7 @@ export interface SearchCacheEntry {
   languageCode: string;
   regionCode: string;
   pageSize: number;
+  fieldMask: string;
   provider: string;
   cached_at: string;
   expires_at: string;
@@ -41,8 +43,9 @@ export function buildSearchCacheKey(
   languageCode: string,
   regionCode: string,
   pageSize: number,
+  fieldMask: string = TEXT_SEARCH_FIELD_MASK,
 ): string {
-  const raw = `${textQuery}|${languageCode}|${regionCode}|${pageSize}`;
+  const raw = `${textQuery}|${languageCode}|${regionCode}|${pageSize}|${fieldMask}`;
   return createHash("sha256").update(raw).digest("hex");
 }
 
@@ -57,18 +60,22 @@ export function readSearchCache(
   languageCode: string,
   regionCode: string,
   pageSize: number,
+  fieldMask: string = TEXT_SEARCH_FIELD_MASK,
 ): SearchCacheEntry | null {
-  const key = buildSearchCacheKey(textQuery, languageCode, regionCode, pageSize);
+  const key = buildSearchCacheKey(textQuery, languageCode, regionCode, pageSize, fieldMask);
   const cachePath = join(getSearchCacheDir(root), `${key}.json`);
   if (!existsSync(cachePath)) {
     return null;
   }
 
-  const entry = JSON.parse(readFileSync(cachePath, "utf8")) as SearchCacheEntry;
-  if (Date.now() > Date.parse(entry.expires_at)) {
+  const entry = JSON.parse(readFileSync(cachePath, "utf8")) as Partial<SearchCacheEntry>;
+  if (entry.fieldMask !== fieldMask) {
     return null;
   }
-  return entry;
+  if (!entry.expires_at || Date.now() > Date.parse(entry.expires_at)) {
+    return null;
+  }
+  return entry as SearchCacheEntry;
 }
 
 export function writeSearchCache(
@@ -79,6 +86,7 @@ export function writeSearchCache(
   pageSize: number,
   provider: string,
   places: PlaceSummary[],
+  fieldMask: string = TEXT_SEARCH_FIELD_MASK,
 ): SearchCacheEntry {
   const cacheDir = getSearchCacheDir(root);
   mkdirSync(cacheDir, { recursive: true });
@@ -89,13 +97,14 @@ export function writeSearchCache(
     languageCode,
     regionCode,
     pageSize,
+    fieldMask,
     provider,
     cached_at: new Date(now).toISOString(),
     expires_at: new Date(now + TTL_MS).toISOString(),
     places,
   };
 
-  const key = buildSearchCacheKey(textQuery, languageCode, regionCode, pageSize);
+  const key = buildSearchCacheKey(textQuery, languageCode, regionCode, pageSize, fieldMask);
   writeFileSync(join(cacheDir, `${key}.json`), `${JSON.stringify(entry, null, 2)}\n`, "utf8");
   return entry;
 }

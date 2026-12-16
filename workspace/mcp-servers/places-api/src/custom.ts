@@ -83,6 +83,11 @@ export function mapTextSearchPlaces(raw: unknown, languageCode: string): PlaceSu
     const id = typeof record.id === "string" ? normalizePlaceId(record.id) : "";
     if (!id) continue;
 
+    const websiteUri =
+      typeof record.websiteUri === "string" && record.websiteUri.trim()
+        ? record.websiteUri.trim()
+        : undefined;
+
     mapped.push({
       placeId: id,
       displayName: parseDisplayName(record.displayName, languageCode),
@@ -91,6 +96,7 @@ export function mapTextSearchPlaces(raw: unknown, languageCode: string): PlaceSu
       types: parseStringArray(record.types),
       businessStatus:
         typeof record.businessStatus === "string" ? record.businessStatus : undefined,
+      websiteUri,
     });
   }
   return mapped;

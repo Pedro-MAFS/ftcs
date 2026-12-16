@@ -20,6 +20,7 @@ export const PlaceSummarySchema = z.object({
   formattedAddress: z.string(),
   types: z.array(z.string()),
   businessStatus: z.string().optional(),
+  websiteUri: z.string().optional(),
 });
 
 export const TextSearchResponseSchema = z.object({

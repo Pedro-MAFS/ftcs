@@ -13,6 +13,15 @@ export const CHANGELOG_STARTED_AT = '0.5.0'
  */
 export const changelogReleases: ChangelogRelease[] = [
   {
+    version: '0.6.9',
+    releasedAt: '2026-12-15',
+    title: 'FTCS Desktop 0.6.9',
+    notes: [
+      '优化地图发现费用：搜索商户时直接获取企业官网地址，不再逐条查询地点详情，大幅降低 Google Places 调用次数与费用。',
+      '修复邮件审核页下方内容较多时顶部联系人选择栏被压缩的问题，联系人栏固定在顶部并支持鼠标滚轮横向滚动切换。',
+    ],
+  },
+  {
     version: '0.6.8',
     releasedAt: '2026-12-13',
     title: 'FTCS Desktop 0.6.8',

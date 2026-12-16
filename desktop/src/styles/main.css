@@ -3086,19 +3086,32 @@ button:focus-visible {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
-  overflow: auto;
+  overflow: hidden;
 }
 
 .email-preview--empty {
   align-items: center;
   justify-content: center;
+  gap: 12px;
+  padding: 14px 16px;
   text-align: center;
   color: var(--text-secondary);
+  overflow: auto;
+}
+
+.email-preview__content {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 14px;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .email-preview__toolbar {
@@ -3112,9 +3125,35 @@ button:focus-visible {
   display: flex;
   align-items: stretch;
   gap: 8px;
+  flex: 0 0 auto;
   flex-wrap: nowrap;
   overflow-x: auto;
-  padding-bottom: 2px;
+  overflow-y: hidden;
+  padding: 12px 16px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent;
+}
+
+.recipient-chips::-webkit-scrollbar {
+  height: 5px;
+}
+
+.recipient-chips::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.recipient-chips::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 42%, transparent);
+  border-radius: 999px;
+}
+
+.recipient-chips::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 68%, transparent);
+}
+
+.recipient-chips:empty {
+  display: none;
 }
 
 .recipient-chip {
@@ -3182,6 +3221,7 @@ button:focus-visible {
 .recipient-chip__name {
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3190,12 +3230,14 @@ button:focus-visible {
 
 .recipient-chip__sub {
   font-size: 10px;
+  line-height: 1.35;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .email-preview__style {
+  flex-shrink: 0;
   margin: 0;
   font-size: 11px;
 }
@@ -3225,6 +3267,7 @@ button:focus-visible {
 }
 
 .email-preview__fields {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px 16px;
@@ -3421,6 +3464,10 @@ button:focus-visible {
 .email-zh-contrast__empty {
   margin: 8px 0 0;
   font-size: 12px;
+}
+
+.email-preview__evidence {
+  flex-shrink: 0;
 }
 
 .email-preview__evidence h4 {

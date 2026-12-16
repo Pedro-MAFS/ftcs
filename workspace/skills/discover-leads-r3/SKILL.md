@@ -21,7 +21,7 @@ outputs:
 **R3 地图发现**：用 expansion 里的地图发现词，经 **Google Places API** 找本地商户 → 解析或补全 **公司官网** → **chrome 打开官网**，判断是不是目标客户并了解这家公司的公开信息 → 在本探索会话里把六段画像与破冰和公司字段一次写入 `raw/R3.jsonl`。判为目标客户后直接调用保存工具。收到「线索已存在」则继续下一家。只在原始线索里的同域仍可直接覆盖画像。
 
 ```text
-R3 词 → Places Search（pageSize=任务指令 places_result_limit）→ 过滤 → Details（不超过 floor(实际返回×0.75)）→ 官网? → [无则 Tavily 补搜] → chrome 官网（判断并了解）→ 直接 lead_append_raw 或 lead_set_company_intelligence；「线索已存在」则继续下一家
+R3 词 → Places Search（pageSize=任务指令 places_result_limit，返回含可选 websiteUri）→ 过滤 → 官网? → [无则 Tavily 补搜] → chrome 官网（判断并了解）→ 直接 lead_append_raw 或 lead_set_company_intelligence；「线索已存在」则继续下一家
 ```
 
 发现层 **只用 Places**；补官网用 Tavily `search_web`（不带 `include_domains`）。**不**打开 Google 地图页面。
@@ -57,12 +57,13 @@ R3 词 → Places Search（pageSize=任务指令 places_result_limit）→ 过�
 
 | 常量 | 值 | 说明 |
 |------|-----|------|
-| `places_result_limit` | 任务指令中的值 | `places_text_search` 的 pageSize，表示要多少条。超过 20 条由 places-api 合并后一次返回，调用方不翻页、不使用 `nextPageToken` |
-| 每词 Place Details | `floor(本词 Search 实际返回条数 × 0.75)` | 先按下方规则过滤，再按原顺序取到该上限。过滤后不够就有多少查多少 |
+| `places_result_limit` | 任务指令中的值 | `places_text_search` 的 pageSize，表示要多少条。超过 20 条由 places-api 合并后一次返回，调用方不翻页、不使用 `nextPageToken`；每条结果已带可选 `websiteUri` |
+| Place Details | `0`（不调用） | R3 直接用 `places_text_search` 返回的 `websiteUri`，不再为了官网调用 `place_details` |
 
 ## 硬禁令
 
 - **禁止**用 `search_web` + 地图 `include_domains` 作发现（发现只用 Places）。
+- **禁止**在 R3 中为了获取官网调用 `place_details`（`places_text_search` 已返回可选 `websiteUri`，缺失或无效时改走 Tavily 补官网）。
 - **禁止**用内置浏览器或任何页面工具打开 Google 地图（`google.com/maps`、`maps.google.com`、`goo.gl/maps` 等）。
 - **禁止**在未打开官网并判断为「是」时 `lead_append_raw`。
 - **禁止**未经 chrome 验证就把 Places `websiteUri` 写入 `company.website`。
@@ -97,9 +98,9 @@ R3 词 → Places Search（pageSize=任务指令 places_result_limit）→ 过�
 
 | 上限 | 值 |
 |------|-----|
-| 每词 Text Search | 1 次调用。`pageSize` 用任务指令中的 `places_result_limit`。超过 20 条由 places-api 合并，不要自己翻页 |
-| 每词 Place Details | `floor(本词 places_text_search 实际返回条数 × 0.75)`。先过滤，再按原顺序取到该上限 |
-| 每词 Tavily 补官网 | `floor(本词 places_text_search 实际返回条数 × 0.75)`。已有官网的不补搜、不占次数。分母是 Search 返回的地点条数，不是 Details 条数 |
+| 每词 Text Search | 1 次调用。`pageSize` 用任务指令中的 `places_result_limit`。超过 20 条由 places-api 合并，不要自己翻页；结果自带可选 `websiteUri` |
+| Place Details | 0 次。R3 不再为了官网调用 `place_details` |
+| 每词 Tavily 补官网 | `floor(本词 places_text_search 实际返回条数 × 0.75)`。已有有效 `websiteUri` 的不补搜、不占次数。分母是 Search 返回的地点条数 |
 | 补官网 `num_results` | 任务指令中的 `search_num_results` |
 
 先按 `max_queries` 截词，再套上表。已解析出的公司官网都打开并判断。判为目标客户后直接调用保存工具；只在原始线索里的同域仍可直接 `lead_set_company_intelligence`。不设每词、每轮的官网打开次数上限。
@@ -110,7 +111,7 @@ Places `MISSING_PLACES_API_KEY` / 401 / 403 → **停止整任务**，提示设�
 
 ## POI / types 过滤
 
-**黑名单**（`types` 任一命中且 **无** 白名单 type → 丢弃，不调 Details）：
+**黑名单**（`types` 任一命中且 **无** 白名单 type → 丢弃）：
 
 `gas_station`, `parking`, `parking_garage`, `transit_station`, `bus_station`, `train_station`, `subway_station`, `light_rail_station`, `airport`, `heliport`, `atm`, `bank`, `church`, `mosque`, `synagogue`, `hindu_temple`, `hospital`, `doctor`, `dentist`, `pharmacy`, `school`, `primary_school`, `secondary_school`, `university`, `cemetery`, `funeral_home`, `police`, `fire_station`, `local_government_office`, `city_hall`, `courthouse`, `embassy`, `zoo`, `amusement_park`, `casino`, `stadium`
 
@@ -118,7 +119,7 @@ Places `MISSING_PLACES_API_KEY` / 401 / 403 → **停止整任务**，提示设�
 
 另丢弃：空 `displayName`、纯泛称（如仅 "Parking"）、`businessStatus === "CLOSED_PERMANENTLY"`、地址与画像目标国家明显冲突、本 run 已处理过的 `placeId`。
 
-过滤后按 Search **原顺序**取前 `floor(本词实际返回条数 × 0.75)` 条调 Details。不够就有多少查多少。
+过滤后按 Search **原顺序**进入 Step 3，直接使用结果里的 `websiteUri`（Google 无官网时为空）；无有效官网时按 Tavily 补官网上限补搜。不再调用 `place_details`。
 
 ## 不得当作官网的域名
 
@@ -177,13 +178,13 @@ Places `MISSING_PLACES_API_KEY` / 401 / 403 → **停止整任务**，提示设�
 4. 若计划词数为 0：**不要** `exploration_start`，提示先 `expand-keywords`
 5. `lead-store.exploration_start({ product_id, rounds: ["R3"] })` — 记住 `run_id`
 
-计数：`search_calls`（Tavily 补官网）、`crawl_pages`（官网打开）、`leads_found`；汇报可加 `places_search_calls`、`places_details_calls`。
+计数：`search_calls`（Tavily 补官网）、`crawl_pages`（官网打开）、`leads_found`；汇报可加 `places_search_calls`。
 
 ### Step 1：查看本次计划
 
 桌面已按渠道、站点可用性、优先级和任务上限排好顺序。按 `search_queries` 顺序执行，向用户说明本次计划总数 `total`。结合 `market`、`buyer_type` 和 `intent` 理解搜索方向，最终以企业公开业务证据判断是否符合画像。
 
-主搜用原句、原语言和 `query_id: search_query.id`。为某家企业补搜或查询详情时沿用该编号并标记 `purpose: "supplement"`。每个词处理结束后提交 `query_progress`，有候选因出错或中断未核实时用 `partial` 并简述原因，正常完成用 `complete`。中途记录单个错误不提前结束整条词。
+主搜用原句、原语言和 `query_id: search_query.id`。为某家企业补搜官网时沿用该编号并标记 `purpose: "supplement"`。每个词处理结束后提交 `query_progress`，有候选因出错或中断未核实时用 `partial` 并简述原因，正常完成用 `complete`。中途记录单个错误不提前结束整条词。
 
 ### Step 2：逐词 — Places 发现（不写 Lead）
 
@@ -209,24 +210,11 @@ places-api.places_text_search({
 
 对 `places[]` 应用 [POI / types 过滤](#poi--types-过滤) → `candidates[]`。
 
-#### 2c. Place Details
-
-按过滤后的原顺序调用，次数不超过 `floor(本词 places_text_search 实际返回条数 × 0.75)`。过滤后不足该上限时，有多少查多少：
-
-```
-places-api.place_details({
-  query_id: search_query.id, purpose: "supplement",
-  placeId: candidate.placeId,
-  languageCode: search_query.language
-})
-```
-
-- 成功：`places_details_calls` +1；失败跳过；同一 `placeId` 不重复调
-- **禁止** `lead_append_raw`、**禁止** chrome
+- 每条候选已包含可选 `websiteUri`（Google 没有官网时为空）；**不要**调用 `place_details`，**禁止** `lead_append_raw`、**禁止** chrome
 
 ### Step 3：解析官网（仍不写 Lead）
 
-对每个 Details 成功的 candidate：
+对每个过滤后的 candidate（直接使用 `places_text_search` 返回的 `websiteUri`）：
 
 **有 `websiteUri`：** 规范化 URL，host 不在黑名单 → `website_url`，进 Step 4。
 
@@ -345,7 +333,7 @@ lead-store.exploration_finish({ product_id, run_id, status: "completed" })
 
 0 条 Lead 也可 `completed`。
 
-汇报：`run_id`、路径、`raw/R3.jsonl`；R3 词数、Places Search/Details 次数、Tavily/官网打开次数、写入数；跳过原因；1～3 条样例或「无新线索」；下一步 `score-and-dedupe`。
+汇报：`run_id`、路径、`raw/R3.jsonl`；R3 词数、Places Search 次数、Tavily/官网打开次数、写入数；跳过原因；1～3 条样例或「无新线索」；下一步 `score-and-dedupe`。
 
 ## 错误处理
 
@@ -357,7 +345,7 @@ lead-store.exploration_finish({ product_id, run_id, status: "completed" })
 | Places 401/403（自备 Key） | 停止，并说明 Key 无效或未启用 Places API (New)。不查官方状态。 |
 | `PLACES_GATEWAY_NOT_READY` | 停止。Places 不经服务器代调。请使用直连（PLACES_PROVIDER=custom），并配置官方下发 Key 或自备 Key。 |
 | 单词 Search 5xx/超时 | 该词 error，继续 |
-| Details / Tavily / 官网失败 | 跳过 candidate |
+| Tavily / 官网失败 | 跳过 candidate |
 | 内置浏览器不可用 | 停止。告诉用户：内置浏览器未就绪，请重新检测或重启应用 |
 
 ## 数据约定
@@ -381,8 +369,8 @@ lead-store.exploration_finish({ product_id, run_id, status: "completed" })
 
 ### places-api
 
-- Search：`textQuery` = expansion `query` 原样；`pageSize` 用任务指令中的 `places_result_limit`。一次调用即可，不要传 `pageToken`
-- Details：过滤后按原顺序取到 `floor(实际返回条数 × 0.75)`；FieldMask 由 MCP 冻结
+- Search：`textQuery` = expansion `query` 原样；`pageSize` 用任务指令中的 `places_result_limit`。一次调用即可，不要传 `pageToken`；返回地点已带可选 `websiteUri`（Enterprise FieldMask 由 MCP 冻结）
+- R3 不再为了官网调用 `place_details`
 - 响应在 `content[0].text`；`error: true` 时读 `code` / `message`
 
 ## 示例对话
