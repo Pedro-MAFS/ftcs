@@ -3996,6 +3996,7 @@ textarea.text-input {
   flex: 0 0 auto;
   min-height: 0;
   min-width: 0;
+  overflow: hidden;
 }
 
 .agent-panel.is-collapsed {
@@ -5187,7 +5188,9 @@ textarea.text-input {
 }
 
 .perm-card {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50%;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5197,9 +5200,20 @@ textarea.text-input {
 }
 
 .perm-card__title {
+  flex-shrink: 0;
   margin: 0;
   font-size: 13px;
   font-weight: 600;
+}
+
+.perm-card__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 2px;
 }
 
 .perm-card__line,
@@ -5211,11 +5225,30 @@ textarea.text-input {
   word-break: break-word;
 }
 
+.perm-card__command {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .perm-card__hint {
   color: var(--text-muted);
 }
 
+.perm-card__footer-hint {
+  flex-shrink: 0;
+}
+
 .perm-card__alert {
+  flex-shrink: 0;
   margin: 0;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
@@ -5226,6 +5259,7 @@ textarea.text-input {
 }
 
 .perm-card__actions {
+  flex-shrink: 0;
   display: flex;
   justify-content: flex-end;
   gap: 8px;

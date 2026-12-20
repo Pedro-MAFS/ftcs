@@ -257,6 +257,7 @@ export async function rotateKey(input: {
 export async function listModels(input: {
   apiKey: string
   baseUrl?: string
+  timeoutMs?: number
 }): Promise<ListModelsSuccess | GatewayClientError> {
   const base = input.baseUrl || getTokenGatewayBaseUrl()
   const url = `${base}/models`
@@ -271,6 +272,9 @@ export async function listModels(input: {
         Authorization: `Bearer ${input.apiKey}`,
         Accept: 'application/json',
       },
+      ...(input.timeoutMs && input.timeoutMs > 0
+        ? { signal: AbortSignal.timeout(input.timeoutMs) }
+        : {}),
     })
     if (!res.ok) {
       const { reason, text } = await readErrorBody(res)

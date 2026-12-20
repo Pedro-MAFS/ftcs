@@ -16,7 +16,6 @@ import {
   type GatewayClientError,
   type GatewayModel,
 } from './gateway-client'
-import { gatewayModelSupportsImage } from '../config/model-vision'
 import {
   FTCS_GATEWAY_KEY_NAME,
   buildRechargePageUrl,
@@ -27,9 +26,13 @@ import {
   getTokenGatewayOrigin,
 } from './gateway-config'
 import {
+  getOfficialModelsCache,
+  readPersistedOfficialModelsCache,
   setOfficialModelsCache,
+  writePersistedOfficialModelsCache,
   type OfficialModelOption,
 } from './official-models-cache'
+import { toOfficialOption } from './official-models-bootstrap'
 import {
   buildUsageSnapshot,
   getOfficialUsageCache,
@@ -79,31 +82,6 @@ let lastFocusUsageRefreshAt = 0
 
 function getEnvPath(workspaceRoot: string): string {
   return path.join(workspaceRoot, '.env')
-}
-
-function toOfficialOption(source: {
-  id: string
-  ownedBy?: string
-  inputTypes?: string[]
-  outputTypes?: string[]
-  label?: string
-}): OfficialModelOption {
-  const rawId = source.id.includes('/') ? source.id.split('/').slice(1).join('/') : source.id
-  const providerFromId = source.id.includes('/') ? source.id.split('/')[0] : undefined
-  const ownedBy = (source.ownedBy || providerFromId || 'deepseek').trim().toLowerCase()
-  const id = source.id.includes('/') ? source.id : `${ownedBy}/${rawId}`
-  const inputTypes = source.inputTypes && source.inputTypes.length > 0 ? source.inputTypes : ['txt']
-  const outputTypes =
-    source.outputTypes && source.outputTypes.length > 0 ? source.outputTypes : ['txt']
-  const visionSuffix = gatewayModelSupportsImage(inputTypes) ? ' · 读图' : ''
-  return {
-    id,
-    rawId,
-    ownedBy,
-    inputTypes,
-    outputTypes,
-    label: source.label?.trim() || `${rawId}${visionSuffix}`,
-  }
 }
 
 function catalogAsOptions(): OfficialModelOption[] {
@@ -225,7 +203,8 @@ export async function provisionOfficialChannel(input?: {
     const picked = pickModelsAfterFetch(listed.models, current.model, current.smallModel)
     envUpdates.FTCS_MODEL = picked.model
     envUpdates.FTCS_SMALL_MODEL = picked.smallModel
-    setOfficialModelsCache(picked.options, 'gateway')
+    setOfficialModelsCache(picked.options, 'gateway', undefined, baseUrl)
+    writePersistedOfficialModelsCache(workspaceRoot, baseUrl, picked.options)
   } else {
     const fallback = catalogAsOptions()
     setOfficialModelsCache(fallback, 'fallback', listed.message)
@@ -274,8 +253,17 @@ export async function refreshOfficialModels(): Promise<RefreshOfficialModelsResu
 
   const listed = await listModels({ apiKey, baseUrl })
   if (!listed.ok) {
-    const fallback = catalogAsOptions()
-    setOfficialModelsCache(fallback, 'fallback', listed.message)
+    const existing = getOfficialModelsCache()
+    const preserved =
+      existing && existing.source === 'gateway' && existing.options.length > 0 && (!existing.baseUrl || existing.baseUrl === baseUrl)
+        ? existing.options
+        : readPersistedOfficialModelsCache(workspaceRoot, baseUrl)
+    if (preserved && preserved.length > 0) {
+      setOfficialModelsCache(preserved, 'gateway', listed.message, baseUrl)
+    } else {
+      const fallback = catalogAsOptions()
+      setOfficialModelsCache(fallback, 'fallback', listed.message, baseUrl)
+    }
     return {
       ok: false,
       message: listed.message,
@@ -285,7 +273,8 @@ export async function refreshOfficialModels(): Promise<RefreshOfficialModelsResu
 
   const current = getSettingsSnapshot()
   const picked = pickModelsAfterFetch(listed.models, current.model, current.smallModel)
-  setOfficialModelsCache(picked.options, 'gateway')
+  setOfficialModelsCache(picked.options, 'gateway', undefined, baseUrl)
+  writePersistedOfficialModelsCache(workspaceRoot, baseUrl, picked.options)
 
   const envUpdates: Record<string, string> = {
     FTCS_MODEL: picked.model,

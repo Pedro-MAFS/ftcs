@@ -20,6 +20,7 @@ import {
   getWorkspaceRoot,
 } from '../config/paths'
 import { applyUserPrefsToOpenCodeConfig } from '../config/user-opencode-prefs'
+import { ensureOfficialModelsCacheForStartup } from '../gateway/official-models-bootstrap'
 import {
   ensureOpenCodeOnPath,
   fetchHealth,
@@ -65,6 +66,8 @@ export class OpenCodeRuntime {
   private activePort: number
   private readonly previousCwd: string
   private abort: AbortController | null = null
+  private startedModel: string | null = null
+  private startedDocumentVision: boolean | null = null
 
   private taskBridge?: Awaited<ReturnType<typeof openTaskBridge>>
   private taskReceiver?: () => TaskReceiver
@@ -86,6 +89,30 @@ export class OpenCodeRuntime {
 
   getClient(): OpencodeClient | null {
     return this.client
+  }
+
+  getStartedModelState(): { model: string | null; documentVision: boolean | null } {
+    return {
+      model: this.startedModel,
+      documentVision: this.startedDocumentVision,
+    }
+  }
+
+  hasEffectiveModelConfigChanged(): boolean {
+    if (this.status.state !== 'running' || this.startedDocumentVision === null) return false
+    try {
+      const workspaceRoot = getWorkspaceRoot()
+      const env = { ...process.env, ...loadWorkspaceEnv(workspaceRoot) }
+      const config = applyUserPrefsToOpenCodeConfig(
+        readOpenCodeConfig(getOpenCodeConfigPath(workspaceRoot)) as Config,
+        env,
+      )
+      const nextModel = typeof config.model === 'string' ? config.model : null
+      const nextVision = documentVisionEnabled(config)
+      return nextModel !== this.startedModel || nextVision !== this.startedDocumentVision
+    } catch {
+      return false
+    }
   }
 
   async start(): Promise<OpenCodeRuntimeStatus> {
@@ -163,6 +190,19 @@ export class OpenCodeRuntime {
         browserUrl = getBrowserUrl()
         if (!browserUrl) this.appendLog('内置浏览器调试地址未就绪')
       }
+      const primedModels = await ensureOfficialModelsCacheForStartup({
+        workspaceRoot,
+        env: process.env,
+      })
+      if (primedModels.source === 'gateway') {
+        this.appendLog(`官方模型元数据已就绪: ${primedModels.count} 个模型（网关实时）`)
+      } else if (primedModels.source === 'disk-cache') {
+        this.appendLog(
+          `官方模型元数据使用本地缓存: ${primedModels.count} 个模型（${primedModels.warning || '网关暂不可达'}）`,
+        )
+      } else if (primedModels.source === 'fallback') {
+        this.appendLog(`官方模型元数据未就绪，回落内置目录（${primedModels.warning || '网关暂不可达'}）`)
+      }
       const config = applyUserPrefsToOpenCodeConfig(
         rewriteChromeDevtoolsLaunch(
           rewriteMcpWorkspaceEnv(
@@ -173,6 +213,9 @@ export class OpenCodeRuntime {
         ),
         process.env,
       )
+      const visionEnabled = documentVisionEnabled(config)
+      this.startedModel = typeof config.model === 'string' ? config.model : null
+      this.startedDocumentVision = visionEnabled
 
       if (this.taskReceiver) {
         const bridge = await openTaskBridge(this.taskReceiver)
@@ -184,7 +227,7 @@ export class OpenCodeRuntime {
         if (reader && 'type' in reader && reader.type === 'local') {
           reader.environment = {
             ...reader.environment, FTCS_TASK_URL: bridge.url, FTCS_DOCUMENT_KEY: bridge.documentKey, FTCS_TASK_PLUGIN_KEY: '',
-            FTCS_DOCUMENT_VISION: documentVisionEnabled(config) ? '1' : '0',
+            FTCS_DOCUMENT_VISION: visionEnabled ? '1' : '0',
           }
         }
         for (const name of ['search-api','places-api']) {
@@ -202,7 +245,7 @@ export class OpenCodeRuntime {
       this.appendLog(`二进制: ${binaryPath}`)
       this.appendLog(`配置: ${configPath}`)
       if (typeof config.model === 'string') {
-        this.appendLog(`模型: ${config.model}`)
+        this.appendLog(`模型: ${config.model}（图片输入: ${visionEnabled ? '已启用' : '未启用'}）`)
       }
 
       process.chdir(workspaceRoot)
@@ -242,6 +285,8 @@ export class OpenCodeRuntime {
   }
 
   async stop(): Promise<void> {
+    this.startedModel = null
+    this.startedDocumentVision = null
     this.taskBridge?.close()
     this.taskBridge = undefined
     this.abort?.abort()

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { SECTION_META } from '../types/workspace'
 import type { LibrarySnapshot, LibraryTreeNode } from '../types/library'
 import { useWorkspace } from '../composables/useWorkspace'
@@ -50,6 +50,7 @@ const truncated = ref(false)
 const expanded = ref<Set<string>>(new Set())
 const selectedIds = ref<Set<string>>(new Set())
 const busy = ref(false)
+const refreshing = ref(false)
 const message = ref('')
 const error = ref('')
 
@@ -161,6 +162,7 @@ const canGenerate = computed(
   () =>
     selectedCount.value > 0 &&
     !busy.value &&
+    !refreshing.value &&
     !generating.value &&
     !confirmGenerate.value &&
     !officeGateOpen.value,
@@ -218,6 +220,7 @@ function applySnapshot(snap: LibrarySnapshot, remap?: { from: string; to: string
     selectAnchor.value = null
   }
   const all = collectAllPaths(tree.value)
+  expanded.value = new Set([...expanded.value].filter((id) => all.has(id)))
   if (activePath.value && !all.has(activePath.value)) {
     activePath.value = focusDir.value
   }
@@ -235,14 +238,32 @@ function applyResult(
   }
 }
 
-async function refresh() {
+async function refresh(options?: { notify?: boolean }) {
+  if (refreshing.value) return
   if (!window.ftcs?.listLibrary) {
     error.value = '桌面 API 不可用'
     return
   }
+  refreshing.value = true
   error.value = ''
-  const snap = await window.ftcs.listLibrary(focusDir.value)
-  applySnapshot(snap)
+  try {
+    const snap = await window.ftcs.listLibrary(focusDir.value)
+    applySnapshot(snap)
+    if (options?.notify) {
+      message.value = '资料库已刷新'
+    }
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '刷新资料库失败'
+  } finally {
+    refreshing.value = false
+  }
+}
+
+async function refreshLibrary() {
+  if (busy.value || refreshing.value) return
+  closeCtxMenu()
+  renamingPath.value = null
+  await refresh({ notify: true })
 }
 
 function onSelectGesture(id: string, gesture: LibrarySelectGesture) {
@@ -992,11 +1013,24 @@ async function runGenerate(websitePaths: string[], fileList: string[]) {
   }
 }
 
+let refreshOnReturn = false
+
 onMounted(() => {
   armAuto()
   void refresh()
   window.addEventListener('keydown', onGlobalKeydown)
   void nextTick(() => panelRef.value?.focus())
+})
+
+onDeactivated(() => {
+  refreshOnReturn = true
+})
+
+onActivated(() => {
+  if (refreshOnReturn && !busy.value) {
+    void refresh()
+  }
+  refreshOnReturn = false
 })
 
 onUnmounted(() => {
@@ -1018,6 +1052,16 @@ onUnmounted(() => {
           <span class="library-count" :title="selectedCountTitle">
             已选 {{ selectedCount }} 项
           </span>
+          <button
+            type="button"
+            class="btn-secondary"
+            :disabled="refreshing || busy"
+            title="重新读取资料文件夹中的最新内容"
+            @click="refreshLibrary"
+          >
+            <Icon name="refresh-cw" :size="12" />
+            {{ refreshing ? '刷新中…' : '刷新' }}
+          </button>
           <button
             type="button"
             class="btn-primary"

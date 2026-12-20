@@ -1697,6 +1697,14 @@ function registerIpcHandlers(): void {
   )
   ipcMain.handle(IPC.GATEWAY_REFRESH_OFFICIAL_MODELS, async () => {
     const result = await refreshOfficialModels()
+    if (
+      result.ok &&
+      runtime &&
+      runtime.hasEffectiveModelConfigChanged() &&
+      !getAgentRunner().isAgentOccupied()
+    ) {
+      await runtime.restart().finally(wakeWorkflowScheduler)
+    }
     return result
   })
   ipcMain.handle(IPC.GATEWAY_REFRESH_OFFICIAL_USAGE, async () => {
